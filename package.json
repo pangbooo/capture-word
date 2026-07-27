@@ -1,0 +1,16 @@
+{
+  "name": "japanese-capture-tool",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Japanese text capture service for Hammerspoon.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "install-launch-agent": "sh scripts/install-launch-agent.sh",
+    "uninstall-launch-agent": "sh scripts/uninstall-launch-agent.sh",
+    "test": "node test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

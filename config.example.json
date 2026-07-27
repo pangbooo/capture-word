@@ -1,0 +1,4 @@
+{
+  "deepseekApiKey": "your-deepseek-api-key",
+  "deepseekModel": "deepseek-v4-flash"
+}
