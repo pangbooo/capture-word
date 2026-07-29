@@ -9,13 +9,15 @@ local lastCaptureAt = 0
 local debounceSeconds = 0.8
 local activeAlert = nil
 
-local function htmlEscape(value)
-  return tostring(value)
-    :gsub("&", "&amp;")
-    :gsub("<", "&lt;")
-    :gsub(">", "&gt;")
-    :gsub('"', "&quot;")
-    :gsub("'", "&#39;")
+local function isDarkMode()
+  local _, result = hs.osascript.applescript([[
+    tell application "System Events"
+      tell appearance preferences
+        return dark mode
+      end tell
+    end tell
+  ]])
+  return result == "true"
 end
 
 local function closeAlert()
@@ -29,76 +31,95 @@ local function notify(title, message)
   closeAlert()
 
   local screenFrame = hs.screen.mainScreen():frame()
-  local width = 360
-  local height = 86
-  local margin = 18
+  local width = 344
+  local height = 84
+  local margin = 16
   local topOffset = 44
-  local rect = {
-    x = screenFrame.x + screenFrame.w - width - margin,
-    y = screenFrame.y + topOffset,
-    w = width,
-    h = height,
-  }
+  local x = screenFrame.x + screenFrame.w - width - margin
+  local y = screenFrame.y + topOffset
+  local dark = isDarkMode()
 
-  local html = string.format([[
-<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  html, body {
-    margin: 0;
-    width: 100%%;
-    height: 100%%;
-    overflow: hidden;
-    background: transparent;
-    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-  }
-  .toast {
-    box-sizing: border-box;
-    width: 100%%;
-    height: 100%%;
-    padding: 13px 16px;
-    border-radius: 14px;
-    background: rgba(246, 246, 246, 0.96);
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    box-shadow: 0 18px 45px rgba(0, 0, 0, 0.24);
-    color: #1d1d1f;
-  }
-  .title {
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 18px;
-    margin-bottom: 4px;
-  }
-  .message {
-    font-size: 13px;
-    line-height: 18px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    word-break: break-word;
-  }
-</style>
-</head>
-<body>
-  <div class="toast">
-    <div class="title">%s</div>
-    <div class="message">%s</div>
-  </div>
-</body>
-</html>
-]], htmlEscape(title), htmlEscape(message))
+  local bodyText = message
+  if #bodyText > 50 then
+    bodyText = bodyText:sub(1, 50) .. "..."
+  end
 
-  activeAlert = hs.webview.new(rect)
-    :windowStyle({ "borderless", "nonactivating" })
-    :allowTextEntry(false)
-    :html(html)
-    :level(hs.drawing.windowLevels.floating)
-    :show()
+  local rect = hs.geometry.rect(x, y, width, height)
+  local canvas = hs.canvas.new(rect)
 
-  hs.timer.doAfter(2.0, closeAlert)
+  local bgColor, strokeColor, textColor, subColor, iconColor
+  if dark then
+    bgColor = { red = 0.125, green = 0.125, blue = 0.133, alpha = 0.84 }
+    strokeColor = { red = 1, green = 1, blue = 1, alpha = 0.10 }
+    textColor = { red = 0.961, green = 0.961, blue = 0.969, alpha = 1 }
+    subColor = { red = 0.631, green = 0.631, blue = 0.651, alpha = 1 }
+    iconColor = { red = 0.898, green = 0.898, blue = 0.918, alpha = 1 }
+  else
+    bgColor = { red = 1, green = 1, blue = 1, alpha = 0.82 }
+    strokeColor = { red = 0, green = 0, blue = 0, alpha = 0.08 }
+    textColor = { red = 0.114, green = 0.114, blue = 0.122, alpha = 1 }
+    subColor = { red = 0.431, green = 0.431, blue = 0.451, alpha = 1 }
+    iconColor = { red = 0.302, green = 0.302, blue = 0.322, alpha = 1 }
+  end
+
+  canvas:appendElements({
+    -- Shadow
+    {
+      type = "rectangle",
+      action = "fill",
+      fillColor = { red = 0, green = 0, blue = 0, alpha = 0.15 },
+      roundedRectRadii = { xRadius = 16, yRadius = 16 },
+      frame = { x = 0, y = 6, w = width, h = height },
+    },
+    -- Background
+    {
+      type = "rectangle",
+      action = "fillAndStroke",
+      fillColor = bgColor,
+      strokeColor = strokeColor,
+      strokeWidth = 0.5,
+      roundedRectRadii = { xRadius = 16, yRadius = 16 },
+      frame = { x = 0, y = 0, w = width, h = height },
+    },
+    -- Icon text
+    {
+      type = "text",
+      text = "Aa",
+      textFont = "SF Pro Display",
+      textSize = 20,
+      textColor = iconColor,
+      textAlignment = "center",
+      frame = { x = 14, y = 20, w = 44, h = 44 },
+    },
+    -- Title
+    {
+      type = "text",
+      text = "Capture",
+      textFont = "SF Pro Text",
+      textSize = 12,
+      textColor = subColor,
+      textAlignment = "left",
+      frame = { x = 71, y = 14, w = 257, h = 20 },
+    },
+    -- Message body
+    {
+      type = "text",
+      text = bodyText,
+      textFont = "SF Pro Text",
+      textSize = 14,
+      textColor = textColor,
+      textAlignment = "left",
+      frame = { x = 71, y = 30, w = 257, h = 40 },
+    },
+  })
+
+  canvas:level(hs.drawing.windowLevels.floating)
+  canvas:behavior({ "transient", "canJoinAllSpaces" })
+  canvas:show()
+
+  activeAlert = canvas
+
+  hs.timer.doAfter(2.5, closeAlert)
 end
 
 local function activeContext()
