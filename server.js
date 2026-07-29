@@ -276,7 +276,7 @@ function buildAnalysisPrompt(text) {
     "kana 写出整段内容的假名读法。",
     "chinese 写自然中文翻译。",
     "usage 用中文简要说明用法。",
-    "如果是句子，breakdown 必须逐项拆分单词和语法；每项字段为 surface, kana, chinese, usage。",
+    "如果是句子，breakdown 必须逐项拆分单词和语法；每项字段为 surface, kana, chinese, usage。标点符号（如 。 、 ， ！ ？ 等）不要单独拆分解释。",
     "如果是单词或短语，breakdown 可以是空数组。",
     "",
     `日语内容：${text}`,
@@ -334,6 +334,11 @@ function parseAnalysisJson(content) {
   }
 }
 
+function isPunctuationOnly(item) {
+  const text = (item.surface || item.kana || "").trim();
+  return text && /^[。、，！？…〜「」『』（）．・\s]+$/.test(text);
+}
+
 function normalizeAnalysis(input) {
   const type = ["word", "phrase", "sentence"].includes(input.type) ? input.type : "phrase";
   return {
@@ -347,7 +352,7 @@ function normalizeAnalysis(input) {
           kana: String(item.kana || "").trim(),
           chinese: String(item.chinese || "").trim(),
           usage: String(item.usage || item.grammar || "").trim(),
-        })).filter((item) => item.surface || item.kana || item.chinese || item.usage)
+        })).filter((item) => (item.surface || item.kana || item.chinese || item.usage) && !isPunctuationOnly(item))
       : [],
   };
 }
