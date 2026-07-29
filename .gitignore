@@ -1,1 +1,4 @@
 config.local.json
+/app/.build/
+/dist/
+.DS_Store

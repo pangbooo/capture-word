@@ -2,8 +2,8 @@ local serverHost = "127.0.0.1"
 local serverPort = 47321
 local endpoint = "http://" .. serverHost .. ":" .. serverPort .. "/capture"
 local healthEndpoint = "http://" .. serverHost .. ":" .. serverPort .. "/health"
-local hotkeyMods = { "cmd" }
-local hotkeyKey = "J"
+local hotkeyMods = { "alt" }
+local hotkeyKey = "W"
 local hotkeyBinding = nil
 local lastCaptureAt = 0
 local debounceSeconds = 0.8
@@ -82,16 +82,6 @@ local function notify(title, message, filePath)
       frame = { x = 0, y = 0, w = width, h = height },
       trackMouseUp = true,
     },
-    -- Icon text
-    {
-      type = "text",
-      text = "Aa",
-      textFont = "SF Pro Display",
-      textSize = 20,
-      textColor = iconColor,
-      textAlignment = "center",
-      frame = { x = 14, y = 20, w = 44, h = 44 },
-    },
     -- Title
     {
       type = "text",
@@ -100,7 +90,7 @@ local function notify(title, message, filePath)
       textSize = 12,
       textColor = subColor,
       textAlignment = "left",
-      frame = { x = 71, y = 14, w = 257, h = 20 },
+      frame = { x = 20, y = 14, w = 304, h = 20 },
     },
     -- Message body
     {
@@ -110,7 +100,7 @@ local function notify(title, message, filePath)
       textSize = 14,
       textColor = textColor,
       textAlignment = "left",
-      frame = { x = 71, y = 30, w = 257, h = 40 },
+      frame = { x = 20, y = 30, w = 304, h = 40 },
     },
   })
 
@@ -233,13 +223,15 @@ local function parseHotkey(hotkeyStr)
   local key = parts[#parts]:upper()
   local mods = {}
   for i = 1, #parts - 1 do
-    table.insert(mods, parts[i]:lower())
+    local mod = parts[i]:lower()
+    if mod == "opt" then mod = "alt" end
+    table.insert(mods, mod)
   end
   return { mods = mods, key = key }
 end
 
 bindHotkey(hotkeyMods, hotkeyKey)
-notify("Japanese Capture", "Loaded. Press Command+J to save selected text.")
+notify("Japanese Capture", "Loaded. Press Option+W to save selected text.")
 
 hs.http.asyncGet(healthEndpoint, nil, function(status, body)
   if status == 200 then
