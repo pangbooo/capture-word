@@ -1,4 +1,7 @@
 {
   "deepseekApiKey": "your-deepseek-api-key",
-  "deepseekModel": "deepseek-v4-flash"
+  "deepseekModel": "deepseek-v4-flash",
+  "jaCaptureDir": "~/Documents/JapaneseChatGPTVault",
+  "enCaptureDir": "~/Documents/EnglishCaptureVault",
+  "hotkey": "cmd+J"
 }

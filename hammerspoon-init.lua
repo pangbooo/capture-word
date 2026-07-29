@@ -1,6 +1,10 @@
-local endpoint = "http://127.0.0.1:47321/capture"
+local serverHost = "127.0.0.1"
+local serverPort = 47321
+local endpoint = "http://" .. serverHost .. ":" .. serverPort .. "/capture"
+local healthEndpoint = "http://" .. serverHost .. ":" .. serverPort .. "/health"
 local hotkeyMods = { "cmd" }
 local hotkeyKey = "J"
+local hotkeyBinding = nil
 local lastCaptureAt = 0
 local debounceSeconds = 0.8
 local activeAlert = nil
@@ -173,5 +177,42 @@ local function captureSelection()
   end)
 end
 
-hs.hotkey.bind(hotkeyMods, hotkeyKey, captureSelection)
+local function bindHotkey(mods, key)
+  if hotkeyBinding then
+    hotkeyBinding:delete()
+    hotkeyBinding = nil
+  end
+  hotkeyMods = mods
+  hotkeyKey = key
+  hotkeyBinding = hs.hotkey.bind(mods, key, captureSelection)
+end
+
+local function parseHotkey(hotkeyStr)
+  local parts = {}
+  for part in hotkeyStr:gmatch("[^+]+") do
+    table.insert(parts, part)
+  end
+  if #parts < 2 then return nil end
+  local key = parts[#parts]:upper()
+  local mods = {}
+  for i = 1, #parts - 1 do
+    table.insert(mods, parts[i]:lower())
+  end
+  return { mods = mods, key = key }
+end
+
+bindHotkey(hotkeyMods, hotkeyKey)
 notify("Japanese Capture", "Loaded. Press Command+J to save selected text.")
+
+hs.http.asyncGet(healthEndpoint, nil, function(status, body)
+  if status == 200 then
+    local ok, data = pcall(hs.json.decode, body)
+    if ok and data.hotkey then
+      local parsed = parseHotkey(data.hotkey)
+      if parsed then
+        bindHotkey(parsed.mods, parsed.key)
+        notify("Japanese Capture", "Loaded. Press " .. data.hotkey .. " to save selected text.")
+      end
+    end
+  end
+end)

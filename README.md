@@ -51,16 +51,23 @@ From this directory:
 npm start
 ```
 
-The default vault is:
+The default vaults are:
 
 ```text
-~/Documents/JapaneseChatGPTVault
+~/Documents/JapaneseChatGPTVault  (Japanese)
+~/Documents/EnglishCaptureVault   (English)
 ```
 
-To use another vault:
+To use custom vaults:
 
 ```sh
-JAPANESE_CAPTURE_DIR="$HOME/Documents/MyJapaneseVault" npm start
+JAPANESE_CAPTURE_DIR="$HOME/Documents/MyJapaneseVault" EN_CAPTURE_DIR="$HOME/Documents/MyEnglishVault" npm start
+```
+
+To change the hotkey (default `cmd+J`):
+
+```sh
+JAPANESE_CAPTURE_HOTKEY="cmd+shift+K" npm start
 ```
 
 To start it automatically when you log in:
@@ -99,8 +106,11 @@ Japanese Capture: Loaded. Press Command+J to save selected text.
 
 1. Start the Node service with `npm start`.
 2. Select text in any Mac app.
-3. Press `Command+J`.
-4. Check `~/Documents/JapaneseChatGPTVault/vocabulary.md`.
+3. Press `Cmd+J` (or your configured hotkey).
+4. Japanese captures go to `~/Documents/JapaneseChatGPTVault/vocabulary.md`.
+5. English captures go to `~/Documents/EnglishCaptureVault/vocabulary.md`.
+
+Each language has its own vault with independent Git history.
 
 The tool temporarily uses `Cmd+C` to read the current selection, then restores the previous clipboard.
 It also ignores repeated triggers within about 800ms to avoid accidental duplicate captures.
