@@ -27,7 +27,7 @@ local function closeAlert()
   end
 end
 
-local function notify(title, message)
+local function notify(title, message, filePath)
   closeAlert()
 
   local screenFrame = hs.screen.mainScreen():frame()
@@ -71,7 +71,7 @@ local function notify(title, message)
       roundedRectRadii = { xRadius = 16, yRadius = 16 },
       frame = { x = 0, y = 6, w = width, h = height },
     },
-    -- Background
+    -- Background (clickable)
     {
       type = "rectangle",
       action = "fillAndStroke",
@@ -80,6 +80,7 @@ local function notify(title, message)
       strokeWidth = 0.5,
       roundedRectRadii = { xRadius = 16, yRadius = 16 },
       frame = { x = 0, y = 0, w = width, h = height },
+      trackMouseUp = true,
     },
     -- Icon text
     {
@@ -115,6 +116,16 @@ local function notify(title, message)
 
   canvas:level(hs.drawing.windowLevels.floating)
   canvas:behavior({ "transient", "canJoinAllSpaces" })
+
+  if filePath then
+    canvas:mouseCallback(function(_, msg)
+      if msg == "mouseUp" then
+        hs.execute("open '" .. filePath .. "'")
+        closeAlert()
+      end
+    end)
+  end
+
   canvas:show()
 
   activeAlert = canvas
@@ -186,7 +197,12 @@ local function captureSelection()
       if #preview > 40 then
         preview = preview:sub(1, 40) .. "..."
       end
-      notify("Japanese Capture", "Saved, analyzing: " .. preview)
+      local filePath = nil
+      local ok, data = pcall(hs.json.decode, body)
+      if ok and data.files and data.files.vocabulary then
+        filePath = data.files.vocabulary
+      end
+      notify("Japanese Capture", "Saved, analyzing: " .. preview, filePath)
       return
     end
 
