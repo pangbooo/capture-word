@@ -27,6 +27,20 @@ JAPANESE_CAPTURE_HOTKEY="cmd+shift+K" \
 npm start
 ```
 
+## Project Structure
+
+```
+├── lib/
+│   ├── config.js      # Env vars, vault paths, config loading
+│   ├── vault.js       # File I/O, Git operations
+│   ├── markdown.js    # Markdown formatting (pure functions)
+│   └── analysis.js    # Language detection, DeepSeek prompts, normalization
+├── server.js           # Core logic (save/analyze) + HTTP server
+├── test.js
+├── hammerspoon-init.lua
+└── scripts/
+```
+
 ## Architecture
 
 Two components must both be running for the tool to work:
