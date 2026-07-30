@@ -276,6 +276,66 @@ assert(!jaVocab.includes("ubiquitous"));
   enVocab = fs.readFileSync(getVocabFile("english"), "utf8");
   assert(!enVocab.includes("これはテストです"));
 
+  // --- Japanese dedup test ---
+  const jaDedupResult = saveRecord({
+    text: "僕は僕です。",
+    appName: "Test App",
+    windowTitle: "Test Window",
+    capturedAt: "2026-07-27T05:00:00.000Z",
+  }, { analyze: false });
+
+  await analyzeAndUpdate(jaDedupResult.record, {
+    analyzer: async () => ({
+      type: "sentence",
+      kana: "ぼくは ぼくです。",
+      chinese: "我是我。",
+      usage: "用于表达身份。",
+      breakdown: [
+        { surface: "僕", kana: "ぼく", chinese: "我", usage: "第一人称代词（男性）" },
+        { surface: "は", kana: "は", chinese: "主题助词", usage: "提示主题" },
+        { surface: "僕", kana: "ぼく", chinese: "我", usage: "第一人称代词（男性）" },
+        { surface: "僕", kana: "ぼく", chinese: "我", usage: "名词（仆人）" },
+        { surface: "です", kana: "です", chinese: "是", usage: "礼貌判断助动词" },
+      ],
+    }),
+  });
+
+  jaVocab = fs.readFileSync(getVocabFile("japanese"), "utf8");
+  const bokuPronounMatches = (jaVocab.match(/僕 \/ ぼく: 我，第一人称代词（男性）/g) || []).length;
+  const bokuNounMatches = (jaVocab.match(/僕 \/ ぼく: 我，名词（仆人）/g) || []).length;
+  assert.equal(bokuPronounMatches, 1, "duplicate same-usage should be removed (Japanese)");
+  assert.equal(bokuNounMatches, 1, "different-usage should be kept (Japanese)");
+
+  // --- English dedup test ---
+  const enDedupResult = saveRecord({
+    text: "The cat and the dog.",
+    appName: "Test App",
+    windowTitle: "Test Window",
+    capturedAt: "2026-07-27T05:01:00.000Z",
+  }, { analyze: false });
+
+  await analyzeAndUpdate(enDedupResult.record, {
+    analyzer: async () => ({
+      type: "sentence",
+      chinese: "猫和狗。",
+      breakdown: [
+        { word: "The", pos: "article", chinese: "定冠词" },
+        { word: "cat", pos: "noun", chinese: "猫" },
+        { word: "and", pos: "conjunction", chinese: "和" },
+        { word: "The", pos: "article", chinese: "定冠词" },
+        { word: "dog", pos: "noun", chinese: "狗" },
+      ],
+    }),
+  });
+
+  enVocab = fs.readFileSync(getVocabFile("english"), "utf8");
+  const enDedupBlock = enVocab.slice(
+    enVocab.indexOf(`<!-- capture:${enDedupResult.record.captureId} -->`),
+    enVocab.indexOf(`<!-- /capture:${enDedupResult.record.captureId} -->`)
+  );
+  const theMatches = (enDedupBlock.match(/The \/ article/g) || []).length;
+  assert.equal(theMatches, 1, "duplicate same-pos should be removed (English)");
+
   // Verify env vars and module exports
   const { JA_VAULT_DIR, EN_VAULT_DIR } = require("./server");
   assert.equal(JA_VAULT_DIR, jaTempDir);

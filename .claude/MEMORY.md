@@ -1,0 +1,1 @@
+- [build-node-binary](build-node-binary.md) — build.sh 必须每次重新 pkg 编译 Node binary，不能因为已存在就跳过

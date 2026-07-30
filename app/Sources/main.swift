@@ -62,6 +62,7 @@ func parseHotkey(_ str: String) -> (modifiers: NSEvent.ModifierFlags, keyCode: U
 
 struct AppConfig: Codable {
     var deepseekApiKey: String?
+    var deepseekModel: String?
     var jaCaptureDir: String?
     var enCaptureDir: String?
     var hotkey: String?
@@ -79,6 +80,7 @@ func saveAppConfig(_ config: AppConfig) {
     try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
     let dict: [String: String] = [
         "deepseekApiKey": config.deepseekApiKey ?? "",
+        "deepseekModel": config.deepseekModel ?? "",
         "jaCaptureDir": config.jaCaptureDir ?? "",
         "enCaptureDir": config.enCaptureDir ?? "",
         "hotkey": config.hotkey ?? ""
@@ -396,6 +398,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !FileManager.default.fileExists(atPath: configFile.path) {
             let defaults = AppConfig(
                 deepseekApiKey: "",
+                deepseekModel: "deepseek-v4-pro",
                 jaCaptureDir: "~/Documents/CaptureWord/ja",
                 enCaptureDir: "~/Documents/CaptureWord/en",
                 hotkey: "opt+W"

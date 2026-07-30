@@ -9,16 +9,12 @@ BUNDLE_DIR="$DIST_DIR/$APP_NAME.app"
 
 echo "=== Building $APP_NAME ==="
 
-# Step 1: Build Node.js binary (if not already built)
+# Step 1: Build Node.js binary
 NODE_BINARY="$DIST_DIR/japanese-capture-server"
-if [ ! -f "$NODE_BINARY" ]; then
-    echo "--- Building Node.js server binary ---"
-    cd "$PROJECT_DIR"
-    pkg server.js --targets node22-macos-arm64 --output "$NODE_BINARY"
-    echo "Node.js binary: $NODE_BINARY"
-else
-    echo "--- Node.js server binary already exists, skipping ---"
-fi
+echo "--- Building Node.js server binary ---"
+cd "$PROJECT_DIR"
+pkg server.js --targets node22-macos-arm64 --output "$NODE_BINARY"
+echo "Node.js binary: $NODE_BINARY"
 
 # Step 2: Build Swift app
 echo "--- Building Swift app ---"
