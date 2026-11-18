@@ -1,6 +1,7 @@
 const http = require("http");
 const fs = require("fs");
 const crypto = require("crypto");
+const path = require("path");
 
 const { HOST, PORT, JA_VAULT_DIR, EN_VAULT_DIR, HOTKEY, getVaultDir, getVocabFile, getRecordsFile, getLogFile } = require("./lib/config");
 const { ensureVault, commitVault, appendLog } = require("./lib/vault");
@@ -30,7 +31,7 @@ function saveRecord(input, options = {}) {
 
   ensureVault(lang);
 
-  const vocabFile = getVocabFile(lang);
+  const vocabFile = path.resolve(getVocabFile(lang));
   const recordsFile = getRecordsFile(lang);
   const existingVocabulary = fs.existsSync(vocabFile) ? fs.readFileSync(vocabFile, "utf8") : "";
   const includeHeading = !contentHasDateHeading(existingVocabulary, record.capturedAt.slice(0, 10));

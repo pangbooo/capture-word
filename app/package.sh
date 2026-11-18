@@ -7,15 +7,14 @@ DIST_DIR="$PROJECT_DIR/dist"
 BUNDLE_DIR="$DIST_DIR/$APP_NAME.app"
 DMG_DIR="$DIST_DIR/dmg"
 DMG_FILE="$DIST_DIR/$APP_NAME.dmg"
-VERSION="${1:-1.0.0}"
-
-echo "=== Packaging $APP_NAME v$VERSION ==="
-
 # Ensure .app exists
 if [ ! -d "$BUNDLE_DIR" ]; then
     echo "App bundle not found. Run build.sh first."
     exit 1
 fi
+
+VERSION="${1:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUNDLE_DIR/Contents/Info.plist")}"
+echo "=== Packaging $APP_NAME v$VERSION ==="
 
 # Create DMG staging directory
 rm -rf "$DMG_DIR"

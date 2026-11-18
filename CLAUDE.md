@@ -64,15 +64,14 @@ The standalone app bundles the Node server as a binary (via `pkg`) so users don'
 
 A native macOS menu bar app that handles everything:
 
-1. **Swift app** (`app/Sources/main.swift`) — Menu bar icon (fishing net, loaded from `menubar-icon.png`). Uses Carbon `RegisterEventHotKey` for the global hotkey, `CGEvent` to simulate Cmd+C for reading the selection, and `NSPanel` with `NSVisualEffectView` for a native macOS toast. The toast is clickable — clicking opens the saved `vocabulary.md` file. Also manages the Node server as a child `Process` (`ServerManager`).
+1. **Swift app** (`app/Sources/main.swift`) — Menu bar icon (fishing net, loaded from `menubar-icon.png`). Uses Carbon `RegisterEventHotKey` for the global hotkey, `CGEvent` to simulate Cmd+C for reading the selection, and `NSPanel` with `NSVisualEffectView` for a native macOS toast. Clicking a successful save toast opens the folder containing `vocabulary.md` in Finder. Also manages the Node server as a child `Process` (`ServerManager`).
 
 Key Swift classes:
 - `AppDelegate` — Menu bar setup, app lifecycle, hotkey registration, capture orchestration.
 - `ServerManager` — Launches/stops the Node server binary as a child `Process`. Posts captures via `URLSession`. Parses `files.vocabulary` from the response for toast click-to-open.
 - `HotkeyManager` — Carbon `RegisterEventHotKey` wrapper with `EventHandlerRef` callback.
 - `SelectionReader` — Simulates Cmd+C via `CGEvent`, reads `NSPasteboard`.
-- `ToastWindow` — `NSPanel` with `NSVisualEffectView` (hudWindow material), auto-dismiss 2.5s. When `filePath` is provided, an invisible `NSView` overlay with `NSClickGestureRecognizer` opens the file on click.
-- `ClickHandler` — NSObject helper retained via `objc_setAssociatedObject` to handle toast click-to-open.
+- `ToastWindow` — `NSPanel` with `NSVisualEffectView` (hudWindow material). Save toasts stay visible for 5 seconds and use a transparent button that accepts the first click while another app is active. Clicking reveals the saved document in Finder. Other toasts dismiss after 2.5 seconds.
 - `AppConfig` — Codable config read/written to `~/.japanese-capture/config.json`.
 
 ### Mode 2: Hammerspoon (dev / legacy)

@@ -7,9 +7,12 @@ Select Japanese or English text in any Mac app, press `Option+W`, and save it to
 1. Download `CaptureWord.dmg` from the latest release
 2. Open the DMG, drag `CaptureWord.app` to Applications
 3. Launch CaptureWord — a fishing net icon appears in the menu bar
-4. Press `Option+W` to capture selected text
+4. Open **System Settings → Privacy & Security → Accessibility** and enable **CaptureWord**. If it is missing from the list, click **+** and add `CaptureWord.app` from Applications.
+5. Select text in another app and press `Option+W` to save it.
 
 No dependencies needed — the app bundles Node.js as a binary.
+
+CaptureWord needs Accessibility permission to send `Command+C` to the frontmost app and read the selected text. If you see **No selected text** with text selected after updating CaptureWord, remove its old entry from **Accessibility**, add the updated app from Applications, enable it, and relaunch CaptureWord.
 
 ### Configure
 
@@ -70,6 +73,31 @@ npm start
 npm run install-launch-agent
 npm run uninstall-launch-agent    # Remove
 ```
+
+## Capture Flow
+
+The macOS app starts its bundled Node service. In Dev Mode, `npm start` runs the same server code directly.
+
+```mermaid
+flowchart TD
+    Hotkey["Select text and press Option+W"]
+    Hotkey --> App["macOS app (Swift) copies the selection"]
+    Hotkey --> Dev["Dev Mode (Hammerspoon) copies the selection"]
+    App --> API["POST /capture (server.js)"]
+    Dev --> API
+    API --> Save["Detect language, append to the Japanese or English vault, and attempt a Git commit"]
+    Save --> Response["Return HTTP 200 with the vocabulary.md path"]
+    Response --> AppToast["macOS app shows the save toast"]
+    Response --> DevToast["Hammerspoon shows the save toast"]
+    AppToast -->|Click| AppFinder["Open the folder in Finder and select vocabulary.md"]
+    DevToast -->|Click| DevFinder["Open the folder in Finder"]
+    Save -.-> Analysis["Run DeepSeek analysis in the background"]
+    Analysis -->|Success| Update["Update the saved Markdown entry, append the analysis record, and attempt a Git commit"]
+```
+
+The initial save writes to `vocabulary.md` and `records.jsonl` before either client shows the success toast. The toast confirms that the text was saved. AI analysis runs separately, and a missing API key or analysis error leaves the initial capture in the vault.
+
+The client entry points are [app/Sources/main.swift](app/Sources/main.swift) and [hammerspoon-init.lua](hammerspoon-init.lua). Both call the same capture handler in [server.js](server.js).
 
 ## Vault Structure
 

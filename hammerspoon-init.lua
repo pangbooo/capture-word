@@ -107,10 +107,11 @@ local function notify(title, message, filePath)
   canvas:level(hs.drawing.windowLevels.floating)
   canvas:behavior({ "transient", "canJoinAllSpaces" })
 
-  if filePath then
+  local folderPath = filePath and filePath:match("^.*/")
+  if folderPath then
     canvas:mouseCallback(function(_, msg)
       if msg == "mouseUp" then
-        hs.execute("open '" .. filePath .. "'")
+        hs.task.new("/usr/bin/open", nil, { folderPath }):start()
         closeAlert()
       end
     end)

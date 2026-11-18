@@ -1,1 +1,2 @@
 - [build-node-binary](build-node-binary.md) — build.sh 必须每次重新 pkg 编译 Node binary，不能因为已存在就跳过
+- [both-modes](both-modes.md) — 任何修改必须同时兼顾 local/Node 和 Swift app 两种模式，不能只改一侧

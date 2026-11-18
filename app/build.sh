@@ -12,8 +12,16 @@ echo "=== Building $APP_NAME ==="
 # Step 1: Build Node.js binary
 NODE_BINARY="$DIST_DIR/japanese-capture-server"
 echo "--- Building Node.js server binary ---"
-cd "$PROJECT_DIR"
-pkg server.js --targets node22-macos-arm64 --output "$NODE_BINARY"
+mkdir -p "$DIST_DIR"
+SERVER_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/captureword-server.XXXXXX")"
+trap 'rm -rf "$SERVER_STAGE"' EXIT
+cp "$PROJECT_DIR/server.js" "$SERVER_STAGE/"
+cp -R "$PROJECT_DIR/lib" "$SERVER_STAGE/"
+# pkg automatically embeds files it finds in the source tree, including local config.
+(
+    cd "$SERVER_STAGE"
+    pkg server.js --targets node22-macos-arm64 --output "$NODE_BINARY"
+)
 echo "Node.js binary: $NODE_BINARY"
 
 # Step 2: Build Swift app
@@ -58,9 +66,9 @@ cat > "$BUNDLE_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

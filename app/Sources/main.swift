@@ -170,28 +170,21 @@ class ServerManager {
     }
 }
 
-// MARK: - Click Handler
-
-private var clickHandlerKey: UInt8 = 0
-
-class ClickHandler: NSObject {
-    private let path: String
-    private weak var panel: NSPanel?
-
-    init(path: String, panel: NSPanel) {
-        self.path = path
-        self.panel = panel
-    }
-
-    @objc func fire() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
-        panel?.close()
-    }
-}
-
 // MARK: - Toast
 
+private final class ToastButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 class ToastWindow: NSPanel {
+    private var savedFileURL: URL?
+
+    @objc private func showInFinder() {
+        guard let savedFileURL else { return }
+        close()
+        NSWorkspace.shared.activateFileViewerSelecting([savedFileURL])
+    }
+
     static func show(_ message: String, filePath: String? = nil) {
         DispatchQueue.main.async {
             guard let screen = NSScreen.main else { return }
@@ -216,6 +209,7 @@ class ToastWindow: NSPanel {
                 defer: false
             )
             panel.isFloatingPanel = true
+            panel.becomesKeyOnlyIfNeeded = true
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
             panel.isOpaque = false
             panel.backgroundColor = .clear
@@ -233,7 +227,7 @@ class ToastWindow: NSPanel {
             effectView.layer?.borderWidth = 0.5
             effectView.layer?.borderColor = NSColor.windowFrameTextColor.withAlphaComponent(0.12).cgColor
 
-            let titleLabel = NSTextField(labelWithString: "Capture")
+            let titleLabel = NSTextField(labelWithString: filePath == nil ? "Capture" : "Capture · Show in Finder")
             titleLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
             titleLabel.textColor = .secondaryLabelColor
             titleLabel.frame = NSRect(x: 20, y: height - 26, width: 304, height: 14)
@@ -251,20 +245,20 @@ class ToastWindow: NSPanel {
             panel.contentView?.addSubview(messageLabel)
 
             if let filePath = filePath {
-                let clickView = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-                clickView.wantsLayer = true
-                clickView.layer?.backgroundColor = NSColor.clear.cgColor
-                let handler = ClickHandler(path: filePath, panel: panel)
-                let gesture = NSClickGestureRecognizer(target: handler,
-                    action: #selector(ClickHandler.fire))
-                clickView.addGestureRecognizer(gesture)
-                objc_setAssociatedObject(panel, &clickHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN)
-                panel.contentView?.addSubview(clickView)
+                panel.savedFileURL = URL(fileURLWithPath: filePath)
+                let button = ToastButton(frame: effectView.frame)
+                button.isTransparent = true
+                button.title = ""
+                button.setAccessibilityLabel("Show saved vocabulary in Finder")
+                button.target = panel
+                button.action = #selector(ToastWindow.showInFinder)
+                panel.contentView?.addSubview(button)
             }
 
             panel.orderFront(nil)
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            let displayDuration = filePath == nil ? 2.5 : 5.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration) {
                 panel.close()
             }
         }
