@@ -128,7 +128,7 @@ class ServerManager {
         print("[Capture] Server stopped")
     }
 
-    func capture(text: String, appName: String, windowTitle: String, completion: @escaping (Bool, String, String?) -> Void) {
+    func capture(text: String, appName: String, windowTitle: String, completion: @escaping (String, String?) -> Void) {
         var request = URLRequest(url: serverURL.appendingPathComponent("capture"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -145,26 +145,27 @@ class ServerManager {
 
         URLSession.shared.dataTask(with: request) { data, response, error in
             if let error = error {
-                completion(false, "Connection failed: \(error.localizedDescription)", nil)
+                completion("Save failed. Connection failed: \(error.localizedDescription)", nil)
                 return
             }
             guard let httpResponse = response as? HTTPURLResponse else {
-                completion(false, "Invalid response", nil)
+                completion("Save failed. Invalid response", nil)
                 return
             }
             if httpResponse.statusCode == 200 {
-                var filePath: String? = nil
-                if let data = data,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let files = json["files"] as? [String: Any],
-                   let vocab = files["vocabulary"] as? String {
-                    filePath = vocab
+                let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                if json?["skipped"] as? Bool == true {
+                    completion("Skipped common English word.", nil)
+                    return
                 }
-                let preview = text.count > 40 ? String(text.prefix(40)) + "..." : text
-                completion(true, preview, filePath)
+                let files = json?["files"] as? [String: Any]
+                let record = json?["record"] as? [String: Any]
+                let savedText = record?["text"] as? String ?? text
+                let preview = savedText.count > 40 ? String(savedText.prefix(40)) + "..." : savedText
+                completion("Saved, analyzing: \(preview)", files?["vocabulary"] as? String)
             } else {
                 let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                completion(false, "Save failed (\(httpResponse.statusCode)). \(body)", nil)
+                completion("Save failed (\(httpResponse.statusCode)). \(body)", nil)
             }
         }.resume()
     }
@@ -493,12 +494,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
-            self.server.capture(text: text, appName: appName, windowTitle: windowTitle) { success, message, filePath in
-                if success {
-                    ToastWindow.show("Saved, analyzing: \(message)", filePath: filePath)
-                } else {
-                    ToastWindow.show("Save failed. \(message)")
-                }
+            self.server.capture(text: text, appName: appName, windowTitle: windowTitle) { message, filePath in
+                ToastWindow.show(message, filePath: filePath)
             }
         }
     }

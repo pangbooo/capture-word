@@ -11,10 +11,21 @@ process.env.EN_CAPTURE_DIR = enTempDir;
 
 const { analyzeAndUpdate, saveRecord, getVaultDir, getVocabFile, getRecordsFile } = require("./server");
 
+for (const text of [
+  "the", " A. ", "„AND“", "with", "(an)\n!", "I", "THEY", "it", "us", "our", "those",
+  "is", "could", "WHO?", "hers", "myself", "unless",
+]) {
+  assert.deepStrictEqual(saveRecord({ text }), {
+    ok: true, skipped: true, reason: "common-word", analysisQueued: false,
+  });
+}
+assert.deepStrictEqual(fs.readdirSync(enTempDir), []);
+assert.deepStrictEqual(fs.readdirSync(jaTempDir), []);
+
 // --- Japanese capture tests ---
 
 const result = saveRecord({
-  text: "これはテストです。",
+  text: "これは\r\n  テストです\n。",
   appName: "Test App",
   windowTitle: "Test Window",
   capturedAt: "2026-07-27T01:23:45.000Z",
@@ -68,7 +79,7 @@ const enGitDirExists = fs.existsSync(path.join(getVaultDir("english"), ".git"));
 assert(enGitDirExists);
 
 const enSentenceResult = saveRecord({
-  text: "The quick brown fox jumps over the lazy dog.",
+  text: "The quick brown\r\n fox jumps over\n\n the lazy dog\n.",
   appName: "Test App",
   windowTitle: "Test Window",
   capturedAt: "2026-07-27T03:01:00.000Z",
@@ -76,6 +87,7 @@ const enSentenceResult = saveRecord({
 
 assert.equal(enSentenceResult.ok, true);
 assert.equal(enSentenceResult.record.language, "english");
+assert.equal(enSentenceResult.record.text, "The quick brown fox jumps over the lazy dog.");
 
 const enSimpleResult = saveRecord({
   text: "Thank you very much",
@@ -344,6 +356,10 @@ assert(!jaVocab.includes("ubiquitous"));
   assert.equal(getVaultDir("english"), enTempDir);
   assert.equal(getVocabFile("japanese"), path.join(jaTempDir, "vocabulary.md"));
   assert.equal(getVocabFile("english"), path.join(enTempDir, "vocabulary.md"));
+
+  for (const text of ["IT", "“US”", "with you", "Who are you?", "take"]) {
+    assert.equal(saveRecord({ text }, { analyze: false }).record.text, text);
+  }
 
   console.log(`OK: captured and analyzed test records`);
   console.log(`  Japanese vault: ${jaTempDir}`);

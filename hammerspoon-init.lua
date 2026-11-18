@@ -40,8 +40,9 @@ local function notify(title, message, filePath)
   local dark = isDarkMode()
 
   local bodyText = message
-  if #bodyText > 50 then
-    bodyText = bodyText:sub(1, 50) .. "..."
+  local cutoff = utf8.offset(bodyText, 51)
+  if cutoff and cutoff <= #bodyText then
+    bodyText = bodyText:sub(1, cutoff - 1) .. "..."
   end
 
   local rect = hs.geometry.rect(x, y, width, height)
@@ -184,16 +185,18 @@ local function captureSelection()
     ["Content-Type"] = "application/json",
   }, function(status, body, _headers)
     if status == 200 then
-      local preview = selectedText
-      if #preview > 40 then
-        preview = preview:sub(1, 40) .. "..."
-      end
+      local savedText = selectedText
       local filePath = nil
       local ok, data = pcall(hs.json.decode, body)
-      if ok and data.files and data.files.vocabulary then
-        filePath = data.files.vocabulary
+      if ok and type(data) == "table" then
+        if data.skipped then
+          notify("Japanese Capture", "Skipped common English word.")
+          return
+        end
+        savedText = data.record and data.record.text or selectedText
+        filePath = data.files and data.files.vocabulary
       end
-      notify("Japanese Capture", "Saved, analyzing: " .. preview, filePath)
+      notify("Japanese Capture", "Saved, analyzing: " .. savedText, filePath)
       return
     end
 

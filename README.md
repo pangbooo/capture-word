@@ -97,6 +97,8 @@ flowchart TD
 
 The initial save writes to `vocabulary.md` and `records.jsonl` before either client shows the success toast. The toast confirms that the text was saved. AI analysis runs separately, and a missing API key or analysis error leaves the initial capture in the vault.
 
+CaptureWord joins line breaks in selected text before saving. It inserts spaces between wrapped English words and joins Japanese text directly. When the entire selection is a single common English word such as `the`, `a`, `and`, `with`, `you`, `our`, or `this`, CaptureWord skips the capture. These words are kept inside phrases and sentences. The uppercase abbreviations `IT` and `US` are saved.
+
 The client entry points are [app/Sources/main.swift](app/Sources/main.swift) and [hammerspoon-init.lua](hammerspoon-init.lua). Both call the same capture handler in [server.js](server.js).
 
 ## Vault Structure

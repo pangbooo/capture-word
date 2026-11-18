@@ -8,12 +8,47 @@ const { ensureVault, commitVault, appendLog } = require("./lib/vault");
 const { contentHasDateHeading, markdownEntry } = require("./lib/markdown");
 const { detectLanguage, callDeepSeek, normalizeAnalysis } = require("./lib/analysis");
 
+const commonEnglishWords = new Set([
+  "a", "an", "the", "and", "or", "but", "as", "at", "by", "for",
+  "from", "in", "of", "on", "to", "with",
+  "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them",
+  "my", "your", "his", "its", "our", "their",
+  "this", "that", "these", "those",
+  "am", "is", "are", "was", "were", "be", "been", "being",
+  "does", "did", "has", "had", "could", "would", "should",
+  "who", "whom", "whose", "what", "which", "when", "where", "why", "how",
+  "yours", "hers", "ours", "theirs",
+  "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
+  "if", "because", "so", "nor", "than", "whether", "although", "unless",
+]);
+
+const japaneseBoundary = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。！？：；「」『』【】（）]/u;
+
+function normalizeCaptureText(text) {
+  return text.trim().replace(/(?<!\s)\s*[\r\n\u2028\u2029]\s*/gu, (lineBreak, offset, source) => {
+    const before = source.slice(Math.max(0, offset - 2), offset);
+    const nextOffset = offset + lineBreak.length;
+    const left = [...before].at(-1);
+    const [right] = source.slice(nextOffset, nextOffset + 2);
+
+    if (japaneseBoundary.test(left) || japaneseBoundary.test(right)) return "";
+    if ("[({".includes(left) || ",.!?;:])}".includes(right)) return "";
+    if (/\p{L}-$/u.test(before) && /\p{L}/u.test(right)) return "";
+    return " ";
+  });
+}
+
 function saveRecord(input, options = {}) {
-  const text = String(input.text || "").trim();
+  const text = normalizeCaptureText(String(input.text || ""));
   if (!text) {
     const error = new Error("No selected text.");
     error.statusCode = 400;
     throw error;
+  }
+
+  const word = text.replace(/^\p{P}+|\p{P}+$/gu, "");
+  if (word !== "IT" && word !== "US" && commonEnglishWords.has(word.toLowerCase())) {
+    return { ok: true, skipped: true, reason: "common-word", analysisQueued: false };
   }
 
   const record = {
