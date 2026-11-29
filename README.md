@@ -1,150 +1,49 @@
 # CaptureWord
 
-Select Japanese or English text in any Mac app, press `Option+W`, and save it to a local Markdown vault with Git backup and optional AI analysis.
+CaptureWord is a macOS menu bar app for looking up and saving selected English, Japanese, and Chinese text. The independent Mac app keeps a searchable local wordbook and can generate explanations with DeepSeek.
 
-## Quick Start (Standalone App)
+## Use on Mac
 
-1. Download `CaptureWord.dmg` from the latest release
-2. Open the DMG, drag `CaptureWord.app` to Applications
-3. Launch CaptureWord — a fishing net icon appears in the menu bar
-4. Open **System Settings → Privacy & Security → Accessibility** and enable **CaptureWord**. If it is missing from the list, click **+** and add `CaptureWord.app` from Applications.
-5. Select text in another app and press `Option+W` to save it.
+1. Open `CaptureWord.app`. The first-run guide walks through Accessibility, input and output languages, and the optional DeepSeek API Key. Open the wordbook or Settings later from the menu bar bookmark.
+2. In **System Settings → Privacy & Security → Accessibility**, enable CaptureWord. If it is missing, add the app from the folder where you intend to run it. After replacing an older build, macOS may require removing the old Accessibility entry and adding the current app again.
+3. Select text in another app and press `Option + W` or the shortcut configured in **设置**.
+4. Read the result beside the selection. Quick results appear directly. After about 500 ms, a pending lookup displays a loading popup. Each loading or result popup closes three seconds after it appears. **查看详情** opens the entry in the wordbook.
+5. Add a DeepSeek API Key in **设置** if you want explanations. You can use Command+V or **粘贴**. The app can save original text while offline or without a Key.
 
-No dependencies needed — the app bundles Node.js as a binary.
+In the sidebar, use **按出处** to rename or group websites and apps. Drag an origin into an origin folder or use its context menu. **我的文件夹** holds folders of individual words.
 
-CaptureWord needs Accessibility permission to send `Command+C` to the frontmost app and read the selected text. If you see **No selected text** with text selected after updating CaptureWord, remove its old entry from **Accessibility**, add the updated app from Applications, enable it, and relaunch CaptureWord.
-
-### Configure
-
-The first launch creates `~/.japanese-capture/config.json`:
-
-```json
-{
-  "deepseekApiKey": "",
-  "deepseekModel": "deepseek-v4-flash",
-  "jaCaptureDir": "~/Documents/CaptureWord/ja",
-  "enCaptureDir": "~/Documents/CaptureWord/en",
-  "hotkey": "opt+W"
-}
-```
-
-Add your DeepSeek API key for AI analysis (kana readings, translations, grammar breakdown). Without a key, text is still saved — analysis is simply skipped.
-
-Edit `hotkey` to change the shortcut (e.g., `cmd+J`, `cmd+shift+K`). Format: `mod+key`.
-
-## Dev Mode (Hammerspoon)
-
-If you prefer the Hammerspoon-based setup:
-
-### Requirements
-
-- Node.js 18+
-- Git
-- [Hammerspoon](https://www.hammerspoon.org/)
-
-### Start the Node service
-
-```sh
-npm start
-```
-
-### Load the Hammerspoon hotkey
-
-Add to `~/.hammerspoon/init.lua`:
-
-```lua
-dofile("/path/to/captureword/hammerspoon-init.lua")
-```
-
-Reload Hammerspoon. You should see a notification: "Loaded. Press Option+W to save selected text."
-
-### Environment variables
-
-```sh
-JAPANESE_CAPTURE_DIR=~/Documents/MyVault     # Japanese vault
-EN_CAPTURE_DIR=~/Documents/MyEnglishVault     # English vault
-JAPANESE_CAPTURE_HOTKEY=cmd+shift+K          # Custom hotkey
-npm start
-```
-
-### Auto-start on login
-
-```sh
-npm run install-launch-agent
-npm run uninstall-launch-agent    # Remove
-```
-
-## Capture Flow
-
-The macOS app starts its bundled Node service. In Dev Mode, `npm start` runs the same server code directly.
+The app stores the wordbook at `~/Library/Application Support/CaptureWord/wordbook.json`. Saved keys use the system Keychain. Existing settings in `~/.japanese-capture/config.json` can supply an initial shortcut, Key, and model. The app starts with an empty wordbook and does not import old Markdown.
 
 ```mermaid
 flowchart TD
-    Hotkey["Select text and press Option+W"]
-    Hotkey --> App["macOS app (Swift) copies the selection"]
-    Hotkey --> Dev["Dev Mode (Hammerspoon) copies the selection"]
-    App --> API["POST /capture (server.js)"]
-    Dev --> API
-    API --> Save["Detect language, append to the Japanese or English vault, and attempt a Git commit"]
-    Save --> Response["Return HTTP 200 with the vocabulary.md path"]
-    Response --> AppToast["macOS app shows the save toast"]
-    Response --> DevToast["Hammerspoon shows the save toast"]
-    AppToast -->|Click| AppFinder["Open the folder in Finder and select vocabulary.md"]
-    DevToast -->|Click| DevFinder["Open the folder in Finder"]
-    Save -.-> Analysis["Run DeepSeek analysis in the background"]
-    Analysis -->|Success| Update["Update the saved Markdown entry, append the analysis record, and attempt a Git commit"]
+    Selection["Select text and press the shortcut"] --> Capture["Read selection and available context"]
+    Capture --> Save["Save to the local wordbook"]
+    Save --> Lookup{"AI available?"}
+    Lookup -->|Yes| Analyze["Ask DeepSeek and save the result"]
+    Lookup -->|No| Original["Show saved original text"]
+    Analyze --> Detail["Show the lookup result"]
+    Analyze -->|Request failed| Original
 ```
 
-The initial save writes to `vocabulary.md` and `records.jsonl` before either client shows the success toast. The toast confirms that the text was saved. AI analysis runs separately, and a missing API key or analysis error leaves the initial capture in the vault.
+## Build and package
 
-CaptureWord joins line breaks in selected text before saving. It inserts spaces between wrapped English words and joins Japanese text directly. When the entire selection is a single common English word such as `the`, `a`, `and`, `with`, `you`, `our`, or `this`, CaptureWord skips the capture. These words are kept inside phrases and sentences. The uppercase abbreviations `IT` and `US` are saved.
-
-The client entry points are [app/Sources/main.swift](app/Sources/main.swift) and [hammerspoon-init.lua](hammerspoon-init.lua). Both call the same capture handler in [server.js](server.js).
-
-## Vault Structure
-
-Each language has its own vault with independent Git repos:
-
-| Language | Default Path |
-|----------|-------------|
-| Japanese | `~/Documents/CaptureWord/ja` |
-| English  | `~/Documents/CaptureWord/en` |
-
-Within each vault:
-- `vocabulary.md` — Captures grouped by date, with AI analysis in-place
-- `records.jsonl` — Machine-readable capture log
-- `sync.log` — Error log
-
-## Git Backup
-
-Each vault is auto-initialized as a Git repo. Commits happen on every capture. To enable cloud backup:
+Requires a Mac with Xcode or the Swift command-line tools and macOS 13 or later.
 
 ```sh
-cd ~/Documents/CaptureWord/ja
-git remote add origin <your-private-repo-url>
-git push -u origin main
+bash app/build.sh
+bash app/package.sh
 ```
 
-## AI Analysis
+The binary and bundled interface are built into `dist/CaptureWord.app`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture. The local build is ad hoc signed.
 
-### Japanese captures
-假名 (kana reading), 中文 (Chinese translation), 类型 (word type), 用法 (usage), 语法拆分 (grammar breakdown)
+## Legacy Hammerspoon mode
 
-### English captures
-- **Words**: 词性 (part of speech), 中文 (Chinese translation), 常用例句 (example sentences)
-- **Sentences**: 中文 (Chinese translation), 语法分析 (word-by-word grammar — skipped for simple sentences)
+The original Markdown workflow uses Node.js 18+, Git and [Hammerspoon](https://www.hammerspoon.org/). It is separate from the Mac wordbook.
 
-Configure your API key in `~/.japanese-capture/config.json` or via the `DEEPSEEK_API_KEY` env var.
+1. Run `npm start`.
+2. Add `dofile("/path/to/captureword/hammerspoon-init.lua")` to `~/.hammerspoon/init.lua`, then reload Hammerspoon.
+3. Select text and trigger the configured hotkey. The service writes to the language vault as before.
 
-## Test
+The legacy defaults are `~/Documents/CaptureWord/ja` and `~/Documents/CaptureWord/en`. The vault contains `vocabulary.md`, `records.jsonl`, and `sync.log`. Environment variables `JAPANESE_CAPTURE_DIR`, `EN_CAPTURE_DIR`, and `JAPANESE_CAPTURE_HOTKEY` override the paths and shortcut. The service can be configured with `config.local.json`, the user config file, or environment variables. Use `npm run install-launch-agent` or `npm run uninstall-launch-agent` to control legacy launch on login.
 
-```sh
-npm test
-```
-
-## Build from Source
-
-```sh
-bash app/build.sh      # Build .app bundle
-bash app/package.sh    # Create DMG
-```
+Run `npm test` to test the legacy service. See [product requirements](docs/REQUIREMENTS.md) and [project guidance](AGENTS.md) for the roadmap and Mac verification steps.

@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import WebKit
 import Carbon
 import Foundation
 import ServiceManagement
@@ -50,503 +52,921 @@ func carbonModifiers(for flags: NSEvent.ModifierFlags) -> UInt32 {
     return mods
 }
 
-func parseHotkey(_ str: String) -> (modifiers: NSEvent.ModifierFlags, keyCode: UInt16)? {
-    var parts = str.split(separator: "+").map(String.init)
-    guard parts.count >= 2 else { return nil }
-    let key = parts.removeLast()
-    guard let code = keyCode(for: key) else { return nil }
-    return (modifierFlags(for: parts), code)
+func parseHotkey(_ text: String) -> (modifiers: NSEvent.ModifierFlags, keyCode: UInt16)? {
+    let parts = text.split(separator: "+", omittingEmptySubsequences: false)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let key = parts.last, key.count == 1,
+          let code = keyCode(for: key), parts.count > 1 else { return nil }
+    let names = Array(parts.dropLast())
+    let recognized = Set(["cmd", "command", "opt", "option", "alt", "ctrl", "control", "shift"])
+    guard names.allSatisfy({ recognized.contains($0.lowercased()) }) else { return nil }
+    let modifiers = modifierFlags(for: names)
+    guard !modifiers.intersection([.command, .option, .control]).isEmpty else { return nil }
+    return (modifiers, code)
 }
 
-// MARK: - Config
+final class HotkeyManager {
+    private var shortcut: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var action: (() -> Void)?
+    private let signature: OSType = 0x43505744
+    private var nextID: UInt32 = 0
 
-struct AppConfig: Codable {
-    var deepseekApiKey: String?
-    var deepseekModel: String?
-    var jaCaptureDir: String?
-    var enCaptureDir: String?
-    var hotkey: String?
-}
-
-let configDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".japanese-capture")
-let configFile = configDir.appendingPathComponent("config.json")
-
-func loadAppConfig() -> AppConfig {
-    guard let data = try? Data(contentsOf: configFile) else { return AppConfig() }
-    return (try? JSONDecoder().decode(AppConfig.self, from: data)) ?? AppConfig()
-}
-
-func saveAppConfig(_ config: AppConfig) {
-    try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-    let dict: [String: String] = [
-        "deepseekApiKey": config.deepseekApiKey ?? "",
-        "deepseekModel": config.deepseekModel ?? "",
-        "jaCaptureDir": config.jaCaptureDir ?? "",
-        "enCaptureDir": config.enCaptureDir ?? "",
-        "hotkey": config.hotkey ?? ""
-    ]
-    if let data = try? JSONSerialization.data(withJSONObject: dict,
-        options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
-        try? data.write(to: configFile, options: .atomic)
-    }
-}
-
-// MARK: - Server Manager
-
-class ServerManager {
-    private var process: Process?
-    private var serverURL: URL { URL(string: "http://127.0.0.1:\(serverPort)")! }
-
-    var isRunning: Bool { process?.isRunning ?? false }
-
-    func start() {
-        guard !isRunning else { return }
-
-        guard let binaryPath = Bundle.main.path(forAuxiliaryExecutable: "japanese-capture-server") else {
-            print("[Capture] Server binary not found in bundle")
-            return
-        }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binaryPath)
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            process = proc
-            print("[Capture] Server started (pid: \(proc.processIdentifier))")
-        } catch {
-            print("[Capture] Failed to start server: \(error)")
-        }
-    }
-
-    func stop() {
-        guard let proc = process, proc.isRunning else { return }
-        proc.terminate()
-        proc.waitUntilExit()
-        process = nil
-        print("[Capture] Server stopped")
-    }
-
-    func capture(text: String, appName: String, windowTitle: String, completion: @escaping (String, String?) -> Void) {
-        var request = URLRequest(url: serverURL.appendingPathComponent("capture"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 10
-
-        let now = ISO8601DateFormatter().string(from: Date())
-        let payload: [String: Any] = [
-            "text": text,
-            "appName": appName,
-            "windowTitle": windowTitle,
-            "capturedAt": now,
-        ]
-        request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error = error {
-                completion("Save failed. Connection failed: \(error.localizedDescription)", nil)
-                return
-            }
-            guard let httpResponse = response as? HTTPURLResponse else {
-                completion("Save failed. Invalid response", nil)
-                return
-            }
-            if httpResponse.statusCode == 200 {
-                let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                if json?["skipped"] as? Bool == true {
-                    completion("Skipped common English word.", nil)
-                    return
-                }
-                let files = json?["files"] as? [String: Any]
-                let record = json?["record"] as? [String: Any]
-                let savedText = record?["text"] as? String ?? text
-                let preview = savedText.count > 40 ? String(savedText.prefix(40)) + "..." : savedText
-                completion("Saved, analyzing: \(preview)", files?["vocabulary"] as? String)
-            } else {
-                let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                completion("Save failed (\(httpResponse.statusCode)). \(body)", nil)
-            }
-        }.resume()
-    }
-}
-
-// MARK: - Toast
-
-private final class ToastButton: NSButton {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-class ToastWindow: NSPanel {
-    private var savedFileURL: URL?
-
-    @objc private func showInFinder() {
-        guard let savedFileURL else { return }
-        close()
-        NSWorkspace.shared.activateFileViewerSelecting([savedFileURL])
-    }
-
-    static func show(_ message: String, filePath: String? = nil) {
-        DispatchQueue.main.async {
-            guard let screen = NSScreen.main else { return }
-            let screenFrame = screen.visibleFrame
-
-            let width: CGFloat = 344
-            let height: CGFloat = 84
-            let margin: CGFloat = 16
-            let topOffset: CGFloat = 44
-
-            let rect = NSRect(
-                x: screenFrame.maxX - width - margin,
-                y: screenFrame.maxY - topOffset - height,
-                width: width,
-                height: height
-            )
-
-            let panel = ToastWindow(
-                contentRect: rect,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            panel.isFloatingPanel = true
-            panel.becomesKeyOnlyIfNeeded = true
-            panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = true
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            panel.animationBehavior = .utilityWindow
-
-            let effectView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-            effectView.material = .hudWindow
-            effectView.blendingMode = .behindWindow
-            effectView.state = .active
-            effectView.wantsLayer = true
-            effectView.layer?.cornerRadius = 16
-            effectView.layer?.masksToBounds = true
-            effectView.layer?.borderWidth = 0.5
-            effectView.layer?.borderColor = NSColor.windowFrameTextColor.withAlphaComponent(0.12).cgColor
-
-            let titleLabel = NSTextField(labelWithString: filePath == nil ? "Capture" : "Capture · Show in Finder")
-            titleLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            titleLabel.textColor = .secondaryLabelColor
-            titleLabel.frame = NSRect(x: 20, y: height - 26, width: 304, height: 14)
-
-            let messageLabel = NSTextField(labelWithString: message)
-            messageLabel.font = NSFont.systemFont(ofSize: 13)
-            messageLabel.textColor = .labelColor
-            messageLabel.lineBreakMode = .byTruncatingTail
-            messageLabel.maximumNumberOfLines = 2
-            messageLabel.cell?.wraps = true
-            messageLabel.frame = NSRect(x: 20, y: 10, width: 304, height: 36)
-
-            panel.contentView?.addSubview(effectView)
-            panel.contentView?.addSubview(titleLabel)
-            panel.contentView?.addSubview(messageLabel)
-
-            if let filePath = filePath {
-                panel.savedFileURL = URL(fileURLWithPath: filePath)
-                let button = ToastButton(frame: effectView.frame)
-                button.isTransparent = true
-                button.title = ""
-                button.setAccessibilityLabel("Show saved vocabulary in Finder")
-                button.target = panel
-                button.action = #selector(ToastWindow.showInFinder)
-                panel.contentView?.addSubview(button)
-            }
-
-            panel.orderFront(nil)
-
-            let displayDuration = filePath == nil ? 2.5 : 5.0
-            DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration) {
-                panel.close()
-            }
-        }
-    }
-}
-
-// MARK: - Hotkey Manager
-
-let hotkeySignature: FourCharCode = 0x4A430001 // "JC" + 1
-
-class HotkeyManager {
-    private var hotkeyRef: EventHotKeyRef?
-    private var handlerRef: EventHandlerRef?
-
-    func register(modifiers: NSEvent.ModifierFlags, keyCode: UInt16, action: @escaping () -> Void) {
-        unregister()
-
-        let hotkeyID = EventHotKeyID(signature: hotkeySignature, id: 1)
-        let carbonMods = carbonModifiers(for: modifiers)
-        let status = RegisterEventHotKey(UInt32(keyCode), carbonMods, hotkeyID,
-            GetApplicationEventTarget(), 0, &hotkeyRef)
-
-        guard status == noErr else {
-            print("[Capture] Failed to register hotkey: \(status)")
-            return
-        }
-
-        let selfPtr = Unmanaged.passRetained(HotkeyAction(action)).toOpaque()
-
-        var eventSpec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-
-        let status2 = InstallEventHandler(GetApplicationEventTarget(), { (_, _, userData) -> OSStatus in
-            guard let userData = userData else { return noErr }
-            let action = Unmanaged<HotkeyAction>.fromOpaque(userData).takeUnretainedValue()
-            action.fire()
+    func install(action: @escaping () -> Void) {
+        self.action = action
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let context, let event else { return OSStatus(eventNotHandledErr) }
+            let owner = Unmanaged<HotkeyManager>.fromOpaque(context).takeUnretainedValue()
+            var id = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard status == noErr, id.signature == owner.signature else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async { owner.action?() }
             return noErr
-        }, 1, &eventSpec, selfPtr, &handlerRef)
-
-        if status2 != noErr {
-            print("[Capture] Failed to install hotkey handler: \(status2)")
-            Unmanaged<HotkeyAction>.fromOpaque(selfPtr).release()
-            unregister()
-        }
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    func unregister() {
-        if let ref = hotkeyRef {
-            UnregisterEventHotKey(ref)
-            hotkeyRef = nil
-        }
-        if let ref = handlerRef {
-            RemoveEventHandler(ref)
-            handlerRef = nil
-        }
+    func register(_ spec: String) -> Bool {
+        guard let parsed = parseHotkey(spec), handler != nil else { return false }
+        // Register the replacement before releasing the working shortcut.
+        nextID &+= 1
+        var replacement: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(parsed.keyCode), carbonModifiers(for: parsed.modifiers),
+            EventHotKeyID(signature: signature, id: nextID),
+            GetApplicationEventTarget(), 0, &replacement)
+        guard status == noErr, let replacement else { return false }
+        if let shortcut { UnregisterEventHotKey(shortcut) }
+        shortcut = replacement
+        return true
     }
-}
 
-// Wrapper to hold the closure as a reference type for Unmanaged
-class HotkeyAction {
-    let action: () -> Void
-    init(_ action: @escaping () -> Void) { self.action = action }
-    func fire() { action() }
-}
-
-// MARK: - Selection Reader
-
-class SelectionReader {
-    private var isReading = false
-
-    func read(appName: String, windowTitle: String, completion: @escaping (String) -> Void) {
-        guard !isReading else { return }
-        isReading = true
-
-        let pasteboard = NSPasteboard.general
-        let oldChangeCount = pasteboard.changeCount
-
-        // Simulate Cmd+C
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: true)
-        keyDown?.flags = .maskCommand
-        keyDown?.post(tap: .cghidEventTap)
-
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: false)
-        keyUp?.flags = .maskCommand
-        keyUp?.post(tap: .cghidEventTap)
-
-        // Wait for the copy to complete
-        Thread.sleep(forTimeInterval: 0.18)
-
-        let newChangeCount = pasteboard.changeCount
-        var selectedText = ""
-
-        if newChangeCount != oldChangeCount {
-            selectedText = pasteboard.string(forType: .string) ?? ""
-        }
-
-        // Restore old clipboard (clear only - full restore is complex)
-        pasteboard.clearContents()
-
-        selectedText = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        isReading = false
-        completion(selectedText)
+    deinit {
+        if let shortcut { UnregisterEventHotKey(shortcut) }
+        if let handler { RemoveEventHandler(handler) }
     }
 }
 
-// MARK: - App Delegate
+// The web views can read only their bundled resources. All filesystem, clipboard,
+// secret storage, network and speech operations stay in the native process.
+final class LocalInterface: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    private(set) var web: WKWebView!
+    var receive: ((String, [String: Any]) -> Void)?
+    private var page: URL
+    private var directory: URL
+    private var ready = false
+    private var queued: [(String, Any)] = []
 
-let serverPort = 47321
+    init(page name: String) {
+        let development = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Interface")
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("Interface")
+        directory = (bundled.flatMap {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path) ? $0 : nil
+        } ?? development).resolvingSymlinksInPath()
+        self.page = directory.appendingPathComponent(name).standardizedFileURL
+        super.init()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(self, name: "captureWord")
+        web = ClickableWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        web.loadFileURL(page, allowingReadAccessTo: directory)
+    }
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+    func send(_ event: String, _ payload: Any) {
+        guard ready else {
+            if event == "state" || event == "popup" { queued.removeAll { $0.0 == event } }
+            queued.append((event, payload))
+            return
+        }
+        web.callAsyncJavaScript("window.captureWordReceive(event, payload)", arguments: [
+            "event": event, "payload": payload
+        ], in: nil, in: .page)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              message.frameInfo.request.url?.resolvingSymlinksInPath().path == page.path,
+              let data = message.body as? [String: Any],
+              let command = data["command"] as? String else { return }
+        if command == "ready" {
+            ready = true
+            let pending = queued
+            queued.removeAll()
+            for (event, payload) in pending { send(event, payload) }
+        }
+        receive?(command, data["data"] as? [String: Any] ?? [:])
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.targetFrame?.isMainFrame != false &&
+            action.request.url?.resolvingSymlinksInPath().path == page.path ? .allow : .cancel)
+    }
+}
+
+private final class ClickableWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
+           NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSynthesizerDelegate {
+    private let hotkey = HotkeyManager()
+    private let reader = SelectionReader()
+    private let synthesizer = AVSpeechSynthesizer()
+    private struct Playback {
+        enum Phase { case speaking, waiting(TimeInterval), countingDown(TimeInterval) }
+        let token: String
+        let phrases: [AVSpeechUtterance]
+        let interval: TimeInterval
+        var index = 0
+        var paused = false
+        var phase: Phase = .speaking
+    }
+    private var playback: Playback?
+    private var playbackTimer: DispatchWorkItem?
+    private var replayOnboarding = false
+    private let url: URL = {
+        if let path = ProcessInfo.processInfo.environment["CAPTUREWORD_DATA_DIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("wordbook.json")
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CaptureWord/wordbook.json")
+    }()
+    private let legacy = LegacyConfiguration.load()
+    private lazy var book = Wordbook(url: url, initialPreferences:
+        Preferences(hotkey: legacy.hotkey.flatMap { parseHotkey($0) == nil ? nil : $0 } ?? "opt+W"))
+    private var secret: String?
+    private let keyStatusPreference = "deepseekKeyConfigured"
+    private var fallbackKey: String {
+        legacy.deepseekApiKey.flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"] ?? ""
+    }
+    private var keyConfigured: Bool? {
+        if let secret { return !secret.isEmpty }
+        if let configured = UserDefaults.standard.object(forKey: keyStatusPreference) as? Bool { return configured }
+        return fallbackKey.isEmpty ? nil : true
+    }
+    private var shortcutRegistered = false
     private var statusItem: NSStatusItem!
-    private let server = ServerManager()
-    private let hotkeyManager = HotkeyManager()
-    private let selectionReader = SelectionReader()
-    private var lastCaptureAt: TimeInterval = 0
-    private let debounceSeconds: TimeInterval = 0.8
+    private var wordbookView: LocalInterface!
+    private var wordbookWindow: NSWindow!
+    private var popupView: LocalInterface!
+    private var popup: NSPanel!
+    private var activePopup: UUID?
+    private var lookupApplication: pid_t?
+    private var popupExpiry: DispatchWorkItem?
+    private var pendingPopup: DispatchWorkItem?
+
+    private struct LookupPresentation {
+        let token: UUID
+        let bounds: CGRect
+    }
+    private var jobs: [UUID: UUID] = [:]
+    private var lastCapture = -Double.infinity
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-
-        ensureDefaultConfig()
-        setupMenuBar()
-        server.start()
-        loadAndRegisterHotkey()
+        NSApp.setActivationPolicy(.regular)
+        synthesizer.delegate = self
+        setUpEditMenu()
+        setUpMenu()
+        setUpWindows()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontApplicationChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        hotkey.install { [weak self] in self?.captureSelection() }
+        shortcutRegistered = hotkey.register(book.data.preferences.hotkey)
+        sendState()
+        if needsOnboarding || book.unavailable || CommandLine.arguments.contains("--wordbook") { openBook() }
     }
 
-    private func ensureDefaultConfig() {
-        if !FileManager.default.fileExists(atPath: configFile.path) {
-            let defaults = AppConfig(
-                deepseekApiKey: "",
-                deepseekModel: "deepseek-v4-pro",
-                jaCaptureDir: "~/Documents/CaptureWord/ja",
-                enCaptureDir: "~/Documents/CaptureWord/en",
-                hotkey: "opt+W"
-            )
-            saveAppConfig(defaults)
-        }
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        hotkeyManager.unregister()
-        server.stop()
-    }
-
-    // MARK: - Menu Bar
-
-    private func setupMenuBar() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-
-        if let imagePath = Bundle.main.path(forResource: "menubar-icon", ofType: "png"),
-           let image = NSImage(contentsOfFile: imagePath) {
-            image.isTemplate = true
-            image.size = NSSize(width: 18, height: 18)
-            statusItem.button?.image = image
-            statusItem.button?.imagePosition = .imageOnly
-        } else {
-            statusItem.button?.title = "あ"
-            statusItem.button?.font = NSFont.systemFont(ofSize: 14)
-        }
-
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "About CaptureWord", action: #selector(showAbout), keyEquivalent: ""))
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Preferences...", action: #selector(openPreferences), keyEquivalent: ","))
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: ""))
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Reload", action: #selector(reloadHotkey), keyEquivalent: "r"))
-        menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q"))
-        statusItem.menu = menu
-
-        updateLoginItemTitle()
-    }
-
-    private func updateLoginItemTitle() {
-        guard let menu = statusItem.menu else { return }
-        let isEnabled = isLoginItemEnabled()
-        menu.item(withTitle: "Launch at Login")?.title = isEnabled ? "✓ Launch at Login" : "Launch at Login"
-    }
-
-    // MARK: - Hotkey
-
-    private func loadAndRegisterHotkey() {
-        let config = loadAppConfig()
-        let hotkeyStr = config.hotkey ?? "cmd+J"
-        registerHotkey(from: hotkeyStr)
-    }
-
-    private func registerHotkey(from str: String) {
-        guard let (modifiers, keyCode) = parseHotkey(str) else {
-            print("[Capture] Invalid hotkey: \(str)")
-            return
-        }
-
-        hotkeyManager.register(modifiers: modifiers, keyCode: keyCode) { [weak self] in
-            self?.handleHotkey()
-        }
-
-        let keyName = String(str.split(separator: "+").last ?? "J").uppercased()
-        let modNames = str.split(separator: "+").dropLast().map { String($0).capitalized }.joined(separator: "+")
-        print("[Capture] Hotkey registered: \(modNames)+\(keyName)")
-        ToastWindow.show("Ready. Press \(str) to save selected text.")
-    }
-
-    @objc private func reloadHotkey() {
-        hotkeyManager.unregister()
-        loadAndRegisterHotkey()
-    }
-
-    // MARK: - Capture
-
-    private func handleHotkey() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastCaptureAt >= debounceSeconds else { return }
-        lastCaptureAt = now
-
-        guard server.isRunning else {
-            ToastWindow.show("Service not running. Restart the app.")
-            return
-        }
-
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        let appName = frontApp?.localizedName ?? "Unknown"
-        let windowTitle = frontApp?.localizedName ?? "Unknown"
-
-        selectionReader.read(appName: appName, windowTitle: windowTitle) { [weak self] text in
-            guard let self = self, !text.isEmpty else {
-                ToastWindow.show("No selected text.")
-                return
-            }
-
-            self.server.capture(text: text, appName: appName, windowTitle: windowTitle) { message, filePath in
-                ToastWindow.show(message, filePath: filePath)
-            }
-        }
-    }
-
-    // MARK: - Login Item
-
-    private func isLoginItemEnabled() -> Bool {
-        if #available(macOS 13.0, *) {
-            return SMAppService.mainApp.status == .enabled
-        }
-        // Fallback for older macOS
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openBook()
         return false
     }
 
-    @objc private func toggleLoginItem() {
-        if #available(macOS 13.0, *) {
-            do {
-                if SMAppService.mainApp.status == .enabled {
-                    try SMAppService.mainApp.unregister()
-                } else {
-                    try SMAppService.mainApp.register()
-                }
-            } catch {
-                print("[Capture] Login item error: \(error)")
-                ToastWindow.show("Failed to update login item setting.")
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if needsOnboarding, wordbookWindow?.isVisible == true { sendAccessibilityState() }
+    }
+
+    private var needsOnboarding: Bool { !book.unavailable && (replayOnboarding || book.data.onboardingCompleted != true) }
+
+    private func setUpEditMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem(title: "CaptureWord", action: nil, keyEquivalent: "")
+        let appMenu = NSMenu(title: "CaptureWord")
+        let guide = NSMenuItem(title: "重新打开设置引导…", action: #selector(openOnboarding), keyEquivalent: "")
+        guide.target = self
+        appMenu.addItem(guide)
+        appMenu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "退出 CaptureWord", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+        appMenu.addItem(quitItem)
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        let item = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        let edit = NSMenu(title: "编辑")
+        for (title, selector, key) in [
+            ("剪切", #selector(NSText.cut(_:)), "x"),
+            ("复制", #selector(NSText.copy(_:)), "c"),
+            ("粘贴", #selector(NSText.paste(_:)), "v"),
+            ("全选", #selector(NSText.selectAll(_:)), "a")
+        ] {
+            edit.addItem(NSMenuItem(title: title, action: selector, keyEquivalent: key))
+        }
+        item.submenu = edit
+        main.addItem(item)
+        NSApp.mainMenu = main
+    }
+
+    private func setUpMenu() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+            .flatMap(NSImage.init(contentsOf:)) ?? NSApp.applicationIconImage.copy() as? NSImage
+        icon?.size = NSSize(width: 18, height: 18)
+        icon?.isTemplate = false
+        statusItem.button?.image = icon
+        statusItem.button?.setAccessibilityLabel("CaptureWord")
+        let menu = NSMenu()
+        for (label, selector, key) in [
+            ("打开词本", #selector(openBook), ""),
+            ("设置…", #selector(openSettings), ","),
+            ("重新打开设置引导…", #selector(openOnboarding), ""),
+            ("开启辅助功能…", #selector(requestAccessibility), ""),
+            ("登录时打开", #selector(toggleLogin), ""),
+            ("退出 CaptureWord", #selector(quit), "q")
+        ] {
+            let item = NSMenuItem(title: label, action: selector, keyEquivalent: key)
+            item.target = self
+            if selector == #selector(toggleLogin) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+            menu.addItem(item)
+        }
+        statusItem.menu = menu
+    }
+
+    private func setUpWindows() {
+        wordbookView = LocalInterface(page: "index.html")
+        wordbookView.receive = { [weak self] command, data in self?.receive(command, data) }
+        wordbookWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 660),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+        wordbookWindow.title = "CaptureWord"
+        wordbookWindow.titleVisibility = .hidden
+        wordbookWindow.titlebarAppearsTransparent = true
+        wordbookWindow.isMovableByWindowBackground = true
+        wordbookWindow.contentMinSize = NSSize(width: 760, height: 460)
+        wordbookWindow.isReleasedWhenClosed = false
+        wordbookWindow.delegate = self
+        wordbookWindow.contentView = wordbookView.web
+        wordbookWindow.center()
+        wordbookWindow.setFrameAutosaveName("CaptureWordWordbook")
+
+        popupView = LocalInterface(page: "popup.html")
+        popupView.web.underPageBackgroundColor = NSColor(srgbRed: 253/255, green: 252/255, blue: 247/255, alpha: 1)
+        popupView.receive = { [weak self] command, data in
+            guard let self else { return }
+            if command == "close" { self.dismissPopup() }
+            if command == "detail", let id = data["id"] as? String {
+                self.dismissPopup()
+                self.showBook(entry: id)
             }
-            updateLoginItemTitle()
-        } else {
-            ToastWindow.show("Requires macOS 13 or later.")
+            if command == "permission" { self.dismissPopup(); self.requestAccessibility() }
+        }
+        popup = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 288, height: 100),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        popup.isReleasedWhenClosed = false
+        popup.hasShadow = true
+        popup.hidesOnDeactivate = false
+        popup.level = .floating
+        popup.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        popup.contentView = popupView.web
+    }
+
+    @objc private func openBook() { showBook() }
+
+    private func showBook(entry: String? = nil, settings: Bool = false) {
+        sendState()
+        if !needsOnboarding {
+            if let entry { wordbookView.send("select", entry) }
+            if settings { wordbookView.send("settings", true) }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        wordbookWindow.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openSettings() { showBook(settings: true) }
+
+    @objc private func openOnboarding() {
+        replayOnboarding = !book.unavailable
+        stopPlayback()
+        showBook()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopPlayback()
+    }
+
+    @objc private func requestAccessibility() {
+        if !AXIsProcessTrusted() {
+            let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(prompt)
         }
     }
 
-    // MARK: - Menu Actions
-
-    @objc private func showAbout() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(nil)
+    private func openAccessibilitySettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        if !NSWorkspace.shared.open(url) { requestAccessibility() }
     }
 
-    @objc private func openPreferences() {
-        NSWorkspace.shared.open(configFile)
+    private func sendAccessibilityState() {
+        wordbookView.send("accessibility", AXIsProcessTrusted())
     }
 
-    @objc private func quitApp() {
-        NSApplication.shared.terminate(nil)
+    private func utterance(for entry: WordEntry) -> AVSpeechUtterance {
+        let phrase = AVSpeechUtterance(string: entry.text)
+        phrase.voice = AVSpeechSynthesisVoice(language: entry.actualLanguage.speechCode)
+        return phrase
+    }
+
+    private func sendPlaybackState() {
+        guard let playback else { return }
+        wordbookView.send("playback", ["token": playback.token, "index": playback.index, "paused": playback.paused])
+    }
+
+    private func stopPlayback() {
+        let token = playback?.token
+        playback = nil
+        playbackTimer?.cancel()
+        playbackTimer = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        if let token { wordbookView.send("playback", ["token": token, "ended": true]) }
+    }
+
+    private func scheduleNextEntry(after seconds: TimeInterval) {
+        guard let playback else { return }
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        self.playback?.phase = .countingDown(deadline)
+        let token = playback.token
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, let current = self.playback, current.token == token, !current.paused,
+                  case .countingDown(let activeDeadline) = current.phase, activeDeadline == deadline else { return }
+            self.playbackTimer = nil
+            let next = current.index + 1
+            self.playback?.index = next
+            self.playback?.phase = .speaking
+            self.sendPlaybackState()
+            self.synthesizer.speak(current.phrases[next])
+        }
+        playbackTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let playback = self.playback, ObjectIdentifier(playback.phrases[playback.index]) == id else { return }
+            let next = playback.index + 1
+            if next == playback.phrases.count {
+                self.stopPlayback()
+                return
+            }
+            if playback.paused { self.playback?.phase = .waiting(playback.interval) }
+            else { self.scheduleNextEntry(after: playback.interval) }
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let playback = self.playback,
+                  ObjectIdentifier(playback.phrases[playback.index]) == id, playback.paused else { return }
+            self.synthesizer.pauseSpeaking(at: .immediate)
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let playback = self.playback,
+                  ObjectIdentifier(playback.phrases[playback.index]) == id, !playback.paused else { return }
+            self.synthesizer.continueSpeaking()
+        }
+    }
+
+    private func finishOnboarding(_ payload: [String: Any]) {
+        guard needsOnboarding else { return }
+        guard AXIsProcessTrusted() else {
+            sendAccessibilityState()
+            notify("请先在系统设置中开启辅助功能。")
+            return
+        }
+        guard let input = InputLanguage(rawValue: payload["input"] as? String ?? ""),
+              let output = OutputLanguage(rawValue: payload["output"] as? String ?? "") else { return }
+        let entered = (payload["key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let newKey = payload["skipKey"] as? Bool == true || entered.isEmpty ? nil : entered
+        do {
+            try savePreferences(key: newKey) { data in
+                data.preferences.input = input
+                data.preferences.output = output
+                data.onboardingCompleted = true
+            }
+            replayOnboarding = false
+            sendState()
+            wordbookView.send("saved", "onboarding")
+        } catch {
+            notify("无法完成设置，请检查词本和钥匙串。")
+        }
+    }
+
+    private func lookupKey() throws -> String {
+        if let secret { return secret }
+        let key = try Keychain.read() ?? fallbackKey
+        secret = key
+        UserDefaults.standard.set(!key.isEmpty, forKey: keyStatusPreference)
+        return key
+    }
+
+    private func savePreferences(key: String?, update: (inout WordbookData) throws -> Void) throws {
+        let previous = book.data
+        try book.change(update)
+        guard let key, key != secret else { return }
+        do { try Keychain.write(key) }
+        catch {
+            try book.change { $0 = previous }
+            throw error
+        }
+        secret = key
+        UserDefaults.standard.set(!key.isEmpty, forKey: keyStatusPreference)
+    }
+
+    @objc private func toggleLogin(_ sender: NSMenuItem) {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else { try SMAppService.mainApp.register() }
+            sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        } catch { showBook(); notify("无法更新登录项，请在系统设置中检查。") }
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func frontApplicationChanged(_ notification: Notification) {
+        if let lookupApplication, NSWorkspace.shared.frontmostApplication?.processIdentifier != lookupApplication {
+            dismissPopup()
+        }
+    }
+
+    private func captureSelection() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastCapture > 0.65 else { return }
+        lastCapture = now
+        dismissPopup()
+        guard AXIsProcessTrusted() else {
+            showPopup("需要辅助功能权限", status: "开启权限后即可读取选区。", permission: true)
+            return
+        }
+        let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        reader.read { [weak self] selection in
+            guard let self else { return }
+            guard let selection else {
+                self.showPopup("未读到选中文本", status: "请先选中单词、短语或句子。")
+                return
+            }
+            self.saveSelection(selection, startedAt: now, sourcePID: sourcePID)
+        }
+    }
+
+    private func saveSelection(_ selection: Selection, startedAt: TimeInterval, sourcePID: pid_t?) {
+        do {
+            let entry = try book.capture(selection.text, origin: selection.origin)
+            defer { sendState() }
+            guard sourcePID == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+                if entry.reusableMeaning == nil { generate(entry.id) }
+                return
+            }
+            let lookup = preparePopup(bounds: selection.bounds)
+            lookupApplication = sourcePID
+            if let meaning = entry.reusableMeaning {
+                presentPopup(meaning, status: "已收藏", id: entry.id, lookup: lookup)
+                return
+            }
+            if let meaning = entry.basicMeaning {
+                presentPopup(meaning, status: "基础释义 · 已收藏", id: entry.id, lookup: lookup)
+                generate(entry.id, lookup: lookup, preview: false)
+                return
+            }
+            let task = DispatchWorkItem { [weak self] in
+                guard let self, self.activePopup == lookup.token else { return }
+                self.presentPopup("正在查词…", status: "已收藏原文", id: entry.id,
+                                  lookup: lookup, loading: true)
+            }
+            pendingPopup = task
+            let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 0.5 - elapsed), execute: task)
+            generate(entry.id, lookup: lookup)
+        } catch { showPopup("收藏失败", status: "无法写入词本。", bounds: selection.bounds) }
+    }
+
+    private func preparePopup(bounds: CGRect?) -> LookupPresentation {
+        dismissPopup()
+        let token = UUID()
+        activePopup = token
+        return LookupPresentation(token: token, bounds: bounds ?? CGRect(origin: NSEvent.mouseLocation, size: .zero))
+    }
+
+    private func showPopup(_ message: String, status: String, id: UUID? = nil,
+                           bounds: CGRect? = nil, permission: Bool = false) {
+        presentPopup(message, status: status, id: id, lookup: preparePopup(bounds: bounds), permission: permission)
+    }
+
+    private func presentPopup(_ message: String, status: String, id: UUID?,
+                              lookup: LookupPresentation, loading: Bool = false, permission: Bool = false) {
+        guard activePopup == lookup.token else { return }
+        pendingPopup?.cancel()
+        pendingPopup = nil
+        let anchor = lookup.bounds
+        let center = CGPoint(x: anchor.midX, y: anchor.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
+        if let frame = screen?.visibleFrame {
+            let size = popup.frame.size
+            let below = anchor.minY - size.height - 6
+            let y = below < frame.minY ? anchor.maxY + 6 : below
+            popup.setFrameOrigin(NSPoint(x: min(max(anchor.minX, frame.minX), frame.maxX - size.width),
+                                         y: min(max(y, frame.minY), frame.maxY - size.height)))
+        }
+        popupState(message, status: status, id: id, permission: permission)
+        if !popup.isVisible { popup.orderFrontRegardless() }
+        expirePopup(token: lookup.token, loading: loading)
+    }
+
+    private func popupState(_ message: String, status: String, id: UUID?, permission: Bool = false) {
+        popupView.send("popup", ["message": message, "status": status,
+                                "id": id?.uuidString ?? "", "permission": permission])
+    }
+
+    private func expirePopup(token: UUID, loading: Bool) {
+        popupExpiry?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.activePopup == token else { return }
+            if loading { self.popup.orderOut(nil) }
+            else { self.dismissPopup() }
+        }
+        popupExpiry = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: task)
+    }
+
+    private func dismissPopup() {
+        pendingPopup?.cancel()
+        pendingPopup = nil
+        popupExpiry?.cancel()
+        popupExpiry = nil
+        activePopup = nil
+        lookupApplication = nil
+        popup.orderOut(nil)
+    }
+
+    private func generate(_ id: UUID, lookup: LookupPresentation? = nil, preview: Bool = true) {
+        guard let snapshot = book.data.entries.first(where: { $0.id == id }) else { return }
+        let key: String
+        let keyProblem: String
+        do {
+            key = try lookupKey()
+            keyProblem = key.isEmpty ? "请在设置中填写 DeepSeek API Key。" : ""
+        } catch {
+            key = ""
+            keyProblem = "钥匙串授权未完成，请允许访问或在设置中重新配置 API Key。"
+        }
+        guard keyProblem.isEmpty else {
+            if let lookup, preview {
+                presentPopup("释义暂不可用", status: "已收藏原文 · \(keyProblem)", id: id, lookup: lookup)
+            } else if lookup == nil { notify(keyProblem) }
+            return
+        }
+        let token = UUID()
+        jobs[id] = token
+        sendState()
+        let configuredModel = ProcessInfo.processInfo.environment["DEEPSEEK_MODEL"] ?? legacy.deepseekModel ?? ""
+        let model = configuredModel.isEmpty ? "deepseek-flash" : configuredModel
+        let client = DeepSeekClient(model: model)
+        Task { @MainActor [weak self] in
+            var didPreview = !preview
+            let onMeaning: (@MainActor (String) -> Void)?
+            if let lookup, preview {
+                onMeaning = { [weak self] meaning in
+                    guard let self, self.activePopup == lookup.token, self.jobs[id] == token,
+                          self.book.data.entries.first(where: { $0.id == id })?.currentContext == snapshot.currentContext else { return }
+                    didPreview = true
+                    self.presentPopup(meaning, status: "已收藏", id: id, lookup: lookup)
+                }
+            } else {
+                onMeaning = nil
+            }
+            let result: Result<Analysis, Error>
+            do { result = .success(try await client.analyze(snapshot, key: key, onMeaning: onMeaning)) }
+            catch { result = .failure(error) }
+            self?.finish(result, for: snapshot, token: token, lookup: lookup, didPreview: didPreview)
+        }
+    }
+
+    private func finish(_ result: Result<Analysis, Error>, for snapshot: WordEntry, token: UUID, lookup: LookupPresentation?, didPreview: Bool) {
+        guard jobs[snapshot.id] == token else { return }
+        jobs.removeValue(forKey: snapshot.id)
+        defer { sendState() }
+        guard let current = book.data.entries.first(where: { $0.id == snapshot.id }),
+              current.currentContext == snapshot.currentContext else {
+            if let lookup, !didPreview {
+                presentPopup("释义暂不可用", status: "词条已更改，可在详情重新生成。", id: snapshot.id, lookup: lookup)
+            }
+            return
+        }
+        let message: String
+        var status = "已收藏原文"
+        switch result {
+        case .success(let analysis):
+            do {
+                try book.change { data in
+                    guard let index = data.entries.firstIndex(where: { $0.id == snapshot.id }) else { return }
+                    data.entries[index].analysis = analysis
+                    data.entries[index].analysisContext = snapshot.currentContext
+                    data.entries[index].needsRegeneration = false
+                }
+                message = analysis.meaning
+                status = "已收藏"
+            } catch {
+                message = "释义保存失败"
+                if lookup == nil { notify("释义已生成，但无法写入词本。") }
+            }
+        case .failure(let error):
+            message = "释义暂不可用"
+            if case DeepSeekClient.Failure.status(401) = error {
+                status = "已收藏原文 · 请检查 API Key"
+            }
+            if lookup == nil { notify(status.contains("API Key") ? "请检查 DeepSeek API Key。" : "生成释义失败，请稍后重试。") }
+        }
+        if let lookup, !didPreview { presentPopup(message, status: status, id: snapshot.id, lookup: lookup) }
+    }
+
+    private func sendState() {
+        let encoder = JSONEncoder()
+        let formatter = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(formatter.format(date))
+        }
+        guard let encoded = try? encoder.encode(book.data),
+              var payload = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any] else { return }
+        var sourceInfo: [String: [String: String]] = [:]
+        for entry in book.data.entries {
+            for origin in entry.origins {
+                sourceInfo[origin.id.uuidString] = ["key": origin.sourceKey, "name": origin.sourceName]
+            }
+        }
+        payload["sourceInfo"] = sourceInfo
+        let existing = Set(book.data.entries.map(\.reviewKey))
+        let reviews = Dictionary(uniqueKeysWithValues: book.data.entries.compactMap { entry -> (String, [WordEntry.ReviewRow])? in
+            let rows = entry.reviewRows(existing: existing)
+            return rows.isEmpty ? nil : (entry.id.uuidString, rows)
+        })
+        if let encodedReviews = try? encoder.encode(reviews),
+           let decodedReviews = try? JSONSerialization.jsonObject(with: encodedReviews) {
+            payload["reviews"] = decodedReviews
+        }
+        payload["hasKey"] = keyConfigured == true
+        payload["keyUnknown"] = keyConfigured == nil
+        payload["needsOnboarding"] = needsOnboarding
+        payload["replayingOnboarding"] = replayOnboarding
+        payload["accessibility"] = AXIsProcessTrusted()
+        payload["working"] = jobs.keys.map(\.uuidString)
+        payload["storageUnavailable"] = book.unavailable
+        payload["shortcutRegistered"] = shortcutRegistered
+        wordbookView.send("state", payload)
+    }
+
+    private func notify(_ message: String) { wordbookView.send("notice", message) }
+
+    private func receive(_ command: String, _ payload: [String: Any]) {
+        let id = (payload["id"] as? String).flatMap(UUID.init(uuidString:))
+        let originID = (payload["origin"] as? String).flatMap(UUID.init(uuidString:))
+        let folderID = (payload["folder"] as? String).flatMap(UUID.init(uuidString:))
+        switch command {
+        case "ready": sendState()
+        case "permission": requestAccessibility()
+        case "onboardingPermission": if needsOnboarding { openAccessibilitySettings() }
+        case "onboardingCheck": if needsOnboarding { sendAccessibilityState() }
+        case "cancelOnboarding":
+            if replayOnboarding { replayOnboarding = false; sendState() }
+        case "finishOnboarding": finishOnboarding(payload)
+        case "pasteKey":
+            guard wordbookWindow.isKeyWindow, let field = payload["field"] as? String,
+                  field == (needsOnboarding ? "onboarding-api-key" : "api-key") else { return }
+            if let value = NSPasteboard.general.string(forType: .string) {
+                wordbookView.send("pastedKey", ["field": field,
+                    "value": value.trimmingCharacters(in: .whitespacesAndNewlines)])
+            } else { notify("剪贴板中没有可粘贴的文本。") }
+        case "generate": if let id { generate(id) }
+        case "reviewWords":
+            guard let id, let keys = payload["keys"] as? [String], !keys.isEmpty, keys.count <= 12,
+                  let decision = WordReviewDecision(rawValue: payload["decision"] as? String ?? "") else { return }
+            do {
+                try book.change { try $0.reviewWords(in: id, keys: Set(keys), decision: decision) }
+                sendState()
+                wordbookView.send("saved", command)
+            } catch { notify("无法保存生词处理结果，请重试。") }
+        case "speak":
+            guard let entry = book.data.entries.first(where: { $0.id == id }) else { return }
+            stopPlayback()
+            synthesizer.speak(utterance(for: entry))
+        case "startPlayback":
+            guard let token = payload["token"] as? String else { return }
+            guard !needsOnboarding, wordbookWindow.isKeyWindow, let ids = payload["ids"] as? [String] else {
+                wordbookView.send("playback", ["token": token, "ended": true])
+                return
+            }
+            let entries = Dictionary(book.data.entries.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+            let phrases = ids.compactMap { entries[$0] }.map(utterance(for:))
+            stopPlayback()
+            guard !phrases.isEmpty, phrases.count == ids.count else {
+                wordbookView.send("playback", ["token": token, "ended": true])
+                return
+            }
+            playback = Playback(token: token, phrases: phrases, interval: book.data.preferences.secondsBetweenEntries)
+            sendPlaybackState()
+            synthesizer.speak(phrases[0])
+        case "togglePlayback":
+            guard let current = playback, current.token == payload["token"] as? String else { return }
+            playback?.paused.toggle()
+            switch current.phase {
+            case .speaking:
+                if !current.paused { synthesizer.pauseSpeaking(at: .immediate) }
+                else if synthesizer.isPaused { synthesizer.continueSpeaking() }
+            case .waiting(let seconds):
+                scheduleNextEntry(after: seconds)
+            case .countingDown(let deadline):
+                playbackTimer?.cancel()
+                playbackTimer = nil
+                playback?.phase = .waiting(max(0, deadline - ProcessInfo.processInfo.systemUptime))
+            }
+            sendPlaybackState()
+        case "stopPlayback":
+            if let playback, playback.token == payload["token"] as? String { stopPlayback() }
+        case "source":
+            guard let source = book.data.entries.first(where: { $0.id == id })?.origins
+                .first(where: { $0.id == originID })?.url,
+                  ["https", "http"].contains(source.scheme?.lowercased() ?? "") else { return }
+            NSWorkspace.shared.open(source)
+        case "settings": saveSettings(payload)
+        case "folder", "renameFolder", "renameSource", "moveSource", "deleteFolder", "addSourceEntries":
+            updateOrganization(command, payload, folderID: folderID)
+        case "edit", "context", "remove", "removeOrigin", "membership":
+            updateBook(command, payload, id: id, originID: originID, folderID: folderID)
+        default: break
+        }
+    }
+
+    private func updateOrganization(_ command: String, _ payload: [String: Any], folderID: UUID?) {
+        do {
+            try book.change { data in
+                let name = payload["name"] as? String ?? ""
+                let source = payload["source"] as? String ?? ""
+                switch command {
+                case "folder", "renameFolder":
+                    guard let section = FolderSection(rawValue: payload["section"] as? String ?? ""),
+                          command == "folder" || folderID != nil else { return }
+                    try data.setFolderName(name, section: section, id: command == "folder" ? nil : folderID)
+                case "deleteFolder":
+                    guard let folderID, let section = FolderSection(rawValue: payload["section"] as? String ?? ""),
+                          let disposition = payload["disposition"] as? String,
+                          ["keep", "delete"].contains(disposition) else { return }
+                    try data.deleteFolder(folderID, section: section, deleteWords: disposition == "delete")
+                case "renameSource":
+                    try data.renameSource(source, to: name)
+                case "moveSource":
+                    guard folderID != nil || payload["folder"] as? String == "" else { return }
+                    try data.moveSource(source, to: folderID)
+                case "addSourceEntries":
+                    guard let folderID else { return }
+                    try data.addSourceEntries(source, to: folderID)
+                default: break
+                }
+            }
+            if command == "deleteFolder" {
+                let live = Set(book.data.entries.map(\.id))
+                jobs = jobs.filter { live.contains($0.key) }
+            }
+            sendState()
+            wordbookView.send("saved", command)
+        } catch let error as OrganizationError { notify(error.message) }
+        catch { notify("无法保存更改，请检查词本文件是否可写。") }
+    }
+
+    private struct InputError: Error { let message: String }
+
+    private func updateBook(_ command: String, _ payload: [String: Any],
+                            id: UUID?, originID: UUID?, folderID: UUID?) {
+        do {
+            try book.change { data in
+                guard let id, let index = data.entries.firstIndex(where: { $0.id == id }) else { return }
+                var entry = data.entries[index]
+                switch command {
+                case "edit":
+                    let text = normalizedCapture(payload["text"] as? String ?? "")
+                    guard !text.isEmpty, let input = InputLanguage(rawValue: payload["input"] as? String ?? ""),
+                          let output = OutputLanguage(rawValue: payload["output"] as? String ?? "") else {
+                        throw InputError(message: "请填写原文和语言。")
+                    }
+                    let language = input.resolved(for: text)
+                    guard !data.entries.contains(where: { $0.id != id && $0.matches(text: text, language: language) }) else {
+                        throw InputError(message: "该词条已存在。")
+                    }
+                    if entry.text != text || entry.input != input || entry.output != output { entry.needsRegeneration = true }
+                    if entry.text != text || entry.actualLanguage != language { entry.wordReview = nil }
+                    entry.text = text
+                    entry.input = input
+                    entry.detected = language
+                    entry.output = output
+                case "context", "removeOrigin":
+                    guard let originIndex = entry.origins.firstIndex(where: { $0.id == originID }) else { return }
+                    if command == "context" {
+                        let context = normalizedCapture(payload["sentence"] as? String ?? "")
+                        let value = context.isEmpty ? nil : context
+                        if entry.origins[originIndex].sentence != value { entry.needsRegeneration = true }
+                        entry.origins[originIndex].sentence = value
+                    } else {
+                        guard entry.origins.count > 1 else { throw InputError(message: "至少保留一条收藏记录，也可以删除整条词。") }
+                        if entry.latest?.id == originID, entry.origins[originIndex].sentence != nil { entry.needsRegeneration = true }
+                        entry.origins.remove(at: originIndex)
+                    }
+                case "membership":
+                    guard let folder = data.folders.firstIndex(where: { $0.id == folderID }) else { return }
+                    if payload["enabled"] as? Bool == true { data.folders[folder].entries.insert(id) }
+                    else { data.folders[folder].entries.remove(id) }
+                case "remove":
+                    data.entries.remove(at: index)
+                    for folder in data.folders.indices { data.folders[folder].entries.remove(id) }
+                    return
+                default: return
+                }
+                data.entries[index] = entry
+            }
+            if command == "remove", let id { jobs.removeValue(forKey: id) }
+            sendState()
+            wordbookView.send("saved", command)
+        } catch let error as InputError { notify(error.message) }
+        catch { notify("无法保存更改，请检查词本文件是否可写。") }
+    }
+
+    private func saveSettings(_ payload: [String: Any]) {
+        guard !book.unavailable else { notify("词本不可写，无法保存设置。"); return }
+        guard let input = InputLanguage(rawValue: payload["input"] as? String ?? ""),
+              let output = OutputLanguage(rawValue: payload["output"] as? String ?? ""),
+              let shortcut = payload["hotkey"] as? String, let parsed = parseHotkey(shortcut) else {
+            notify("快捷键需包含修饰键，例如 opt+W 或 cmd+shift+K。")
+            return
+        }
+        let previous = book.data.preferences
+        guard let interval = (payload["playbackInterval"] as? String).flatMap(Double.init),
+              (0...60).contains(interval), let showTranslation = payload["playbackShowsTranslation"] as? Bool else {
+            notify("播放间隔请输入 0 至 60 秒。")
+            return
+        }
+        let previousParsed = parseHotkey(previous.hotkey)
+        let replace = !shortcutRegistered || parsed.keyCode != previousParsed?.keyCode ||
+            parsed.modifiers != previousParsed?.modifiers
+        guard !replace || hotkey.register(shortcut) else {
+            notify("这个快捷键已被占用或无法注册。")
+            return
+        }
+        let entered = (payload["key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let newKey = payload["clearKey"] as? Bool == true ? "" : (entered.isEmpty ? nil : entered)
+        do {
+            try savePreferences(key: newKey) { data in
+                data.preferences = Preferences(input: input, output: output, hotkey: shortcut,
+                                               playbackInterval: interval, playbackShowsTranslation: showTranslation)
+            }
+            shortcutRegistered = true
+            sendState()
+            wordbookView.send("saved", "settings")
+        } catch {
+            if replace { shortcutRegistered = hotkey.register(previous.hotkey) }
+            notify("设置无法保存，请检查词本和钥匙串。")
+        }
     }
 }
 
-// MARK: - Main
-
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) { app.run() }
+}

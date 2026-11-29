@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>CaptureWord</title>
+  <link href="theme.css" rel="stylesheet">
+  <script src="wordbook.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <span class="brand">CaptureWord</span>
+    <button class="outline" id="settings-button" type="button">设置</button>
+  </header>
+  <section id="notice" class="notice" role="status" aria-live="polite" hidden></section>
+  <main id="book" class="book" hidden>
+    <nav class="sidebar" id="sidebar" aria-label="词本分类"></nav>
+    <section class="results" aria-label="词条列表">
+      <input id="search" type="search" placeholder="搜索原文、释义或原句" aria-label="搜索原文、释义或原句">
+      <div class="list-heading">
+        <h2 id="list-title">最近收藏</h2>
+        <div id="list-playback" class="list-playback" hidden>
+          <button id="play-list" type="button" class="outline" data-action="playList">播放列表</button>
+          <button id="stop-list" type="button" class="outline" data-action="stopList" hidden>停止</button>
+        </div>
+      </div>
+      <div id="entries"></div>
+    </section>
+    <article class="detail" id="detail" aria-label="词条详情"></article>
+  </main>
+  <main id="settings" class="settings" hidden>
+    <form id="preferences">
+      <h1>设置</h1>
+      <fieldset>
+        <legend>语言</legend>
+        <div class="setting-row">
+          <label for="default-input">默认输入语言<small>可固定为英语、日语或中文。</small></label>
+          <select id="default-input" name="input">
+            <option value="automatic">自动识别</option><option value="en">英语</option>
+            <option value="ja">日语</option><option value="zh">中文</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="default-output">默认输出语言<small>可选择中文或英文。</small></label>
+          <select id="default-output" name="output">
+            <option value="zh">中文</option><option value="en">英文</option>
+          </select>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>列表播放</legend>
+        <div class="setting-row">
+          <label for="playback-interval">每条之间的间隔（秒）<small>一条读完后等待，再读下一条。设为 0 可连续朗读。</small></label>
+          <input id="playback-interval" name="playbackInterval" type="number" min="0" max="60" step="any" required>
+        </div>
+        <label class="check-row"><input type="checkbox" name="playbackShowsTranslation">播放时显示翻译</label>
+        <p class="meta">暂停时总会显示当前词条的原文和翻译。</p>
+      </fieldset>
+      <fieldset>
+        <legend>AI 设置</legend>
+        <div class="setting-row">
+          <label for="api-key">DeepSeek API Key<small id="key-state"></small></label>
+          <div class="key-controls">
+            <input type="password" id="api-key" name="key" autocomplete="off" spellcheck="false">
+            <button type="button" class="outline" data-action="pasteKey" data-field="api-key">粘贴</button>
+          </div>
+        </div>
+        <label class="check-row" id="clear-option"><input type="checkbox" name="clearKey">清除已配置的 Key</label>
+      </fieldset>
+      <fieldset>
+        <legend>快捷键</legend>
+        <div class="setting-row">
+          <label for="hotkey">查词并收藏<small>例如 opt+W 或 cmd+shift+K。</small></label>
+          <input id="hotkey" class="shortcut" name="hotkey" required>
+        </div>
+        <button type="button" class="outline dashed" data-action="permission">开启 macOS 辅助功能</button>
+      </fieldset>
+      <div class="form-actions">
+        <button id="settings-cancel" type="button" class="outline">取消</button>
+        <button type="submit" class="outline primary">保存设置</button>
+      </div>
+    </form>
+  </main>
+  <main id="onboarding" class="onboarding" hidden>
+    <form id="onboarding-form">
+      <ol class="onboarding-steps" aria-label="首次使用步骤">
+        <li data-step-label="0"><span class="step-number">1</span><span>开启辅助功能</span></li>
+        <li data-step-label="1"><span class="step-number">2</span><span>配置语言</span></li>
+        <li data-step-label="2"><span class="step-number">3</span><span>配置 API Key</span></li>
+      </ol>
+      <section data-step-panel="0" aria-labelledby="onboarding-permission-title">
+        <h1 id="onboarding-permission-title" tabindex="-1">开启辅助功能</h1>
+        <p>允许 CaptureWord 读取你选中的文字，就能在其他 App 里收词。</p>
+        <div class="original permission-card">
+          <h2>在系统设置中找到并开启 CaptureWord</h2>
+          <p>系统设置 › 隐私与安全性 › 辅助功能</p>
+          <p class="meta">列表没有 CaptureWord 时，点「＋」把 App 加进去。</p>
+        </div>
+        <p id="onboarding-permission-status" aria-live="polite"></p>
+        <div class="form-actions wizard-actions">
+          <button type="button" class="outline primary" id="onboarding-open-permission">打开系统设置</button>
+          <button type="button" class="outline" id="onboarding-next-permission" disabled>下一步</button>
+        </div>
+      </section>
+      <section data-step-panel="1" aria-labelledby="onboarding-language-title" hidden>
+        <h1 id="onboarding-language-title" tabindex="-1">配置输入和输出语言</h1>
+        <p>输入语言用于识别原文，输出语言用于释义和翻译。</p>
+        <div class="setting-row wizard-language">
+          <label for="onboarding-input">输入语言<small>自动识别，或指定英语、日语、中文。</small></label>
+          <select id="onboarding-input" name="input">
+            <option value="automatic">自动识别</option><option value="en">英语</option>
+            <option value="ja">日语</option><option value="zh">中文</option>
+          </select>
+        </div>
+        <div class="setting-row wizard-language">
+          <label for="onboarding-output">输出语言<small>可选择中文或英文。</small></label>
+          <select id="onboarding-output" name="output">
+            <option value="zh">中文</option><option value="en">英文</option>
+          </select>
+        </div>
+        <p class="meta">以后可在设置中更改，也可为单条词指定语言。</p>
+        <div class="form-actions wizard-actions">
+          <button type="button" class="outline" id="onboarding-back-permission">上一步</button>
+          <button type="button" class="outline primary" id="onboarding-next-language">下一步</button>
+        </div>
+      </section>
+      <section data-step-panel="2" aria-labelledby="onboarding-key-title" hidden>
+        <h1 id="onboarding-key-title" tabindex="-1">配置 DeepSeek API Key</h1>
+        <p>添加后，查词小框可以显示释义，完整解释会存入词本。</p>
+        <label for="onboarding-api-key">DeepSeek API Key</label>
+        <div class="key-controls">
+          <input type="password" id="onboarding-api-key" name="key" autocomplete="off" spellcheck="false">
+          <button type="button" class="outline" data-action="pasteKey" data-field="onboarding-api-key">粘贴</button>
+          <button type="button" class="outline" id="onboarding-reveal">显示</button>
+        </div>
+        <p id="onboarding-key-status" class="meta">API Key 保存在这台 Mac 的钥匙串。</p>
+        <p><span class="marker">现在跳过也能收藏原文。</span></p>
+        <div class="form-actions wizard-actions">
+          <button type="button" class="outline" id="onboarding-back-language">上一步</button>
+          <button type="button" class="outline dashed" id="onboarding-skip">跳过，进入词本</button>
+          <button type="submit" class="outline primary" id="onboarding-save" disabled>保存并进入词本</button>
+        </div>
+      </section>
+    </form>
+  </main>
+  <div id="sidebar-menu" class="menu sidebar-menu" hidden></div>
+  <dialog id="editor" aria-labelledby="dialog-title">
+    <form id="editor-form">
+      <h2 id="dialog-title"></h2>
+      <div id="editor-fields"></div>
+      <p id="dialog-notice" class="form-notice" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="outline" id="editor-cancel">取消</button>
+        <button type="submit" class="outline primary" id="submit-dialog">保存</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
