@@ -3,3 +3,4 @@ config.local.json
 /dist/
 .DS_Store
 config.local.json
+config.example.json
