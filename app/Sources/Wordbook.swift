@@ -198,6 +198,8 @@ struct WordbookData: Codable {
     var folders: [WordFolder] = []
     var preferences = Preferences()
     var onboardingCompleted: Bool?
+    var apiKeyCleared: Bool?
+    var apiKeyRemovalPending: Bool?
     var sourceFolders: [SourceFolder]?
     var sourceNames: [String: String]?
 
@@ -424,7 +426,6 @@ enum Keychain {
         kSecAttrAccount as String: "local"
     ]
 
-    // A stored empty value explicitly disables fallback to a key from the old config.
     static func read() throws -> String? {
         var search = query
         search[kSecReturnData as String] = true
@@ -448,6 +449,13 @@ enum Keychain {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+
+    static func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
     }

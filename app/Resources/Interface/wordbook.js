@@ -478,9 +478,11 @@ function setSettings(visible) {
         preferences.elements.playbackShowsTranslation.checked = state.preferences.playbackShowsTranslation ?? false;
         preferences.elements.clearKey.checked = false;
         element("api-key").placeholder = state.hasKey ? "************" : "";
-        element("key-state").textContent = state.hasKey ? "已配置 · 留空则保留。" :
+        element("key-state").textContent = state.keyRemovalPending ? "已停用 · 钥匙串条目待清除。" :
+            state.hasKey ? "已配置 · 留空则保留。" :
             (state.keyUnknown ? "首次查词时检查钥匙串 · 留空则保留原设置。" : "尚未配置 · 仍可收藏原文。");
-        element("clear-option").hidden = !state.hasKey && !state.keyUnknown;
+        element("clear-label").textContent = state.keyRemovalPending ? "重试删除钥匙串中的 Key" : "清除已配置的 Key";
+        element("clear-option").hidden = !state.hasKey && !state.keyUnknown && !state.keyRemovalPending;
     }
 }
 
@@ -633,7 +635,11 @@ window.captureWordReceive = (event, payload) => {
             renderDetail(state.entries.find(entry => entry.id === selected));
             if (restore) detail.querySelector("[data-review-word], [data-review-feedback]")?.focus({ preventScroll: true });
         }
-        else if (payload === "settings") { setSettings(false); notice(""); }
+        else if (payload === "settings" || payload === "settingsKeyRemovalPending") {
+            setSettings(false);
+            notice(payload === "settingsKeyRemovalPending" ?
+                "设置已保存，API Key 已停用。钥匙串条目尚待清除，可在设置中重试。" : "");
+        }
         else if (payload === "onboarding") { finishingOnboarding = false; notice(""); }
         else if (activeEditor?.action === payload && dialog.open) dialog.close();
         if (payload === "membership") {

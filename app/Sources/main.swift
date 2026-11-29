@@ -210,11 +210,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         Preferences(hotkey: legacy.hotkey.flatMap { parseHotkey($0) == nil ? nil : $0 } ?? "opt+W"))
     private var secret: String?
     private let keyStatusPreference = "deepseekKeyConfigured"
+    private var keyCleared: Bool {
+        // Older versions recorded a cleared key as unconfigured, even when the Keychain update kept the old value.
+        book.data.apiKeyCleared ?? (UserDefaults.standard.object(forKey: keyStatusPreference) as? Bool == false)
+    }
     private var fallbackKey: String {
         legacy.deepseekApiKey.flatMap { $0.isEmpty ? nil : $0 }
             ?? ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"] ?? ""
     }
     private var keyConfigured: Bool? {
+        if keyCleared { return false }
         if let secret { return !secret.isEmpty }
         if let configured = UserDefaults.standard.object(forKey: keyStatusPreference) as? Bool { return configured }
         return fallbackKey.isEmpty ? nil : true
@@ -490,24 +495,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     }
 
     private func lookupKey() throws -> String {
+        if keyCleared { return "" }
         if let secret { return secret }
         let key = try Keychain.read() ?? fallbackKey
         secret = key
-        UserDefaults.standard.set(!key.isEmpty, forKey: keyStatusPreference)
+        if key.isEmpty {
+            UserDefaults.standard.removeObject(forKey: keyStatusPreference)
+        } else {
+            UserDefaults.standard.set(true, forKey: keyStatusPreference)
+        }
         return key
     }
 
     private func savePreferences(key: String?, update: (inout WordbookData) throws -> Void) throws {
         let previous = book.data
-        try book.change(update)
-        guard let key, key != secret else { return }
-        do { try Keychain.write(key) }
-        catch {
+        try book.change { data in
+            try update(&data)
+            if let key {
+                data.apiKeyCleared = key.isEmpty
+                data.apiKeyRemovalPending = key.isEmpty ? true : nil
+            }
+        }
+        guard let key else { return }
+        if key.isEmpty {
+            // Honor the saved opt-out even when macOS denies access to a Keychain item from another build.
+            secret = ""
+            UserDefaults.standard.set(false, forKey: keyStatusPreference)
+            do {
+                try Keychain.remove()
+                try book.change { $0.apiKeyRemovalPending = nil }
+            } catch {
+                // The saved pending flag keeps the removal option available for retry.
+            }
+            return
+        }
+        do {
+            try Keychain.write(key)
+        } catch {
             try book.change { $0 = previous }
             throw error
         }
         secret = key
-        UserDefaults.standard.set(!key.isEmpty, forKey: keyStatusPreference)
+        UserDefaults.standard.set(true, forKey: keyStatusPreference)
     }
 
     @objc private func toggleLogin(_ sender: NSMenuItem) {
@@ -744,6 +773,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         }
         payload["hasKey"] = keyConfigured == true
         payload["keyUnknown"] = keyConfigured == nil
+        payload["keyRemovalPending"] = book.data.apiKeyRemovalPending == true
         payload["needsOnboarding"] = needsOnboarding
         payload["replayingOnboarding"] = replayOnboarding
         payload["accessibility"] = AXIsProcessTrusted()
@@ -956,7 +986,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             }
             shortcutRegistered = true
             sendState()
-            wordbookView.send("saved", "settings")
+            let removalPending = newKey == "" && book.data.apiKeyRemovalPending == true
+            wordbookView.send("saved", removalPending ? "settingsKeyRemovalPending" : "settings")
         } catch {
             if replace { shortcutRegistered = hotkey.register(previous.hotkey) }
             notify("设置无法保存，请检查词本和钥匙串。")
