@@ -1,6 +1,4 @@
-config.local.json
 /app/.build/
 /dist/
 .DS_Store
 config.local.json
-config.example.json

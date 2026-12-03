@@ -49,7 +49,7 @@
 - 输入支持英语、日语、中文和自动识别，默认自动。输出支持中文和英文，默认中文。单条词可覆盖默认语言。
 - Mac 设置页支持调整默认语言、列表播放间隔、播放时是否显示翻译、DeepSeek API Key 和全局快捷键。当前试用版支持用户填写自己的 DeepSeek Key，存于本机系统钥匙串。未配置时输入框留空，已配置时用掩码提示，留空保存可保留原 Key。iPhone 自用版也可在本机配置 AI。
 - 两端最终共用一个个人词本。即使离线也能收藏，联网后同步词条、收藏记录、释义和文件夹。优先评估 iCloud，具体同步实现待双端联调确定。API Key 留在各自设备。
-- Mac 词本保存在 `~/Library/Application Support/CaptureWord/wordbook.json`，包含词条、原句、释义、出处、时间、文件夹和设置。更新或重装时会继续读取该文件。旧 Markdown 收藏留在原文件里，新词本从空词本开始。
+- Mac 词本保存在 `~/Library/Application Support/CaptureWord/wordbook.json`，包含词条、原句、释义、出处、时间、文件夹和设置。更新或重装时会继续读取该文件。
 - 正式发布的 AI Key 提供方式待定。现有模式允许用户自带 Key，另一个候选方案是由 CaptureWord 服务端保管 Key 并调用 AI。
 
 ### Mac 试用安装

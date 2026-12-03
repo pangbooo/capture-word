@@ -12,7 +12,7 @@ CaptureWord is a macOS menu bar app for looking up and saving selected English, 
 
 In the sidebar, use **按出处** to rename or group websites and apps. Drag an origin into an origin folder or use its context menu. **我的文件夹** holds folders of individual words.
 
-The app stores the wordbook at `~/Library/Application Support/CaptureWord/wordbook.json`. Saved keys use the system Keychain. Existing settings in `~/.japanese-capture/config.json` can supply an initial shortcut, Key, and model. The app starts with an empty wordbook and does not import old Markdown.
+The app stores the wordbook at `~/Library/Application Support/CaptureWord/wordbook.json`. Saved keys use the system Keychain. Existing settings in `~/.japanese-capture/config.json` can supply an initial shortcut, Key, and model. The app creates an empty wordbook on first use.
 
 ```mermaid
 flowchart TD
@@ -36,14 +36,4 @@ bash app/package.sh
 
 The binary and bundled interface are built into `dist/CaptureWord.app`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture. The local build is ad hoc signed.
 
-## Legacy Hammerspoon mode
-
-The original Markdown workflow uses Node.js 18+, Git and [Hammerspoon](https://www.hammerspoon.org/). It is separate from the Mac wordbook.
-
-1. Run `npm start`.
-2. Add `dofile("/path/to/captureword/hammerspoon-init.lua")` to `~/.hammerspoon/init.lua`, then reload Hammerspoon.
-3. Select text and trigger the configured hotkey. The service writes to the language vault as before.
-
-The legacy defaults are `~/Documents/CaptureWord/ja` and `~/Documents/CaptureWord/en`. The vault contains `vocabulary.md`, `records.jsonl`, and `sync.log`. Environment variables `JAPANESE_CAPTURE_DIR`, `EN_CAPTURE_DIR`, and `JAPANESE_CAPTURE_HOTKEY` override the paths and shortcut. The service can be configured with `config.local.json`, the user config file, or environment variables. Use `npm run install-launch-agent` or `npm run uninstall-launch-agent` to control legacy launch on login.
-
-Run `npm test` to test the legacy service. See [product requirements](docs/REQUIREMENTS.md) and [project guidance](AGENTS.md) for the roadmap and Mac verification steps.
+See [product requirements](docs/REQUIREMENTS.md) and [project guidance](AGENTS.md) for the roadmap and Mac verification steps.
