@@ -1,5 +1,7 @@
 import Foundation
+#if os(macOS)
 import CoreServices
+#endif
 import NaturalLanguage
 import Security
 
@@ -115,6 +117,7 @@ struct WordEntry: Codable, Identifiable, Equatable {
         return analysis?.meaning
     }
 
+    #if os(macOS)
     var basicMeaning: String? {
         let length = text.utf16.count
         guard (1...32).contains(length), !text.contains(where: { ".?!。！？".contains($0) }) else { return nil }
@@ -135,6 +138,7 @@ struct WordEntry: Codable, Identifiable, Equatable {
                 (output == .en || line.range(of: #"\p{Han}"#, options: .regularExpression) != nil) }
             .map { String($0.prefix(105)) }
     }
+    #endif
 
     func matches(text: String, language: InputLanguage) -> Bool {
         self.text == text && actualLanguage == language
@@ -407,6 +411,7 @@ func normalizedCapture(_ text: String) -> String {
     return (source as String).precomposedStringWithCanonicalMapping
 }
 
+#if os(macOS)
 struct LegacyConfiguration: Decodable {
     var deepseekApiKey: String?
     var deepseekModel: String?
@@ -418,6 +423,7 @@ struct LegacyConfiguration: Decodable {
         return (try? Data(contentsOf: path)).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
     }
 }
+#endif
 
 enum Keychain {
     private static let query: [String: Any] = [
@@ -446,6 +452,9 @@ enum Keychain {
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
+            #if os(iOS)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            #endif
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else {

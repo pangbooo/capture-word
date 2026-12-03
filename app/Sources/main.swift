@@ -252,8 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             self, selector: #selector(frontApplicationChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         hotkey.install { [weak self] in self?.captureSelection() }
         shortcutRegistered = hotkey.register(book.data.preferences.hotkey)
-        sendState()
-        if needsOnboarding || book.unavailable || CommandLine.arguments.contains("--wordbook") { openBook() }
+        openBook()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -825,14 +824,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             }
             let entries = Dictionary(book.data.entries.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
             let phrases = ids.compactMap { entries[$0] }.map(utterance(for:))
+            let index = payload["index"] as? Int ?? 0
             stopPlayback()
-            guard !phrases.isEmpty, phrases.count == ids.count else {
+            guard phrases.indices.contains(index), phrases.count == ids.count else {
                 wordbookView.send("playback", ["token": token, "ended": true])
                 return
             }
-            playback = Playback(token: token, phrases: phrases, interval: book.data.preferences.secondsBetweenEntries)
+            playback = Playback(token: token, phrases: phrases,
+                                interval: book.data.preferences.secondsBetweenEntries, index: index)
             sendPlaybackState()
-            synthesizer.speak(phrases[0])
+            synthesizer.speak(phrases[index])
         case "togglePlayback":
             guard let current = playback, current.token == payload["token"] as? String else { return }
             playback?.paused.toggle()

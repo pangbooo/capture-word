@@ -188,17 +188,26 @@ function renderEntries() {
         const entry = state.entries.find(item => item.id === playback.ids[playback.index]);
         const showTranslation = playback.paused || state.preferences.playbackShowsTranslation;
         const translation = entry?.analysis?.meaning;
-        results.innerHTML = playback.ids.map((_, index) =>
-            `<div class="entry" aria-current="${index === playback.index}">词条 ${index + 1}</div>`).join("");
+        if (results.dataset.playbackToken !== playback.token) {
+            const focusedIndex = document.activeElement?.dataset.playbackIndex;
+            results.innerHTML = playback.ids.map((_, index) =>
+                `<button type="button" class="entry" data-playback-index="${index}">词条 ${index + 1}</button>`).join("");
+            results.dataset.playbackToken = playback.token;
+            if (focusedIndex !== undefined) results.children[Number(focusedIndex)]?.focus({ preventScroll: true });
+        }
+        for (const row of results.children) {
+            row.setAttribute("aria-current", Number(row.dataset.playbackIndex) === playback.index);
+        }
         detail.innerHTML = `<div class="empty">
             <div role="status"><h1>${playback.paused ? "已暂停" : "正在播放"}</h1>
                 <p>第 ${playback.index + 1} 项，共 ${playback.ids.length} 项</p></div>
             ${playback.paused && entry ? `<p class="playback-original"${langAttr(entry)}><span class="marker">${esc(entry.text)}</span></p>` : ""}
             ${showTranslation && entry ? `<p class="meaning">${esc(translation || "未生成释义")}</p>` : ""}
-            <p class="meta">按空格暂停或继续。</p></div>`;
+            <p class="meta">双击词条或聚焦后按回车，从该条开始播放。按空格暂停或继续。</p></div>`;
         results.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
         return;
     }
+    delete results.dataset.playbackToken;
     results.innerHTML = visible.map(({ entry, records }) => {
         const names = new Set(records.map(sourceKey));
         const first = records[0];
@@ -211,6 +220,12 @@ function renderEntries() {
             </button>`;
     }).join("") || '<p class="meta empty">这里还没有词条。</p>';
     renderDetail(visible.find(({ entry }) => entry.id === selected)?.entry);
+}
+
+function startPlayback(ids, index = 0) {
+    playback = { token: String(++playbackSequence), ids, index, paused: false };
+    renderEntries();
+    native("startPlayback", { token: playback.token, ids, index });
 }
 
 function stopPlayback() {
@@ -582,7 +597,8 @@ window.captureWordReceive = (event, payload) => {
         renderSidebar();
         renderEntries();
     } else if (event === "playback" && playback?.token === payload.token) {
-        const stoppedWithFocus = payload.ended && document.activeElement === element("stop-list");
+        const stoppedWithFocus = payload.ended && (document.activeElement === element("stop-list") ||
+            results.contains(document.activeElement));
         playback = payload.ended ? undefined : { ...playback, ...payload };
         renderEntries();
         if (stoppedWithFocus) element("play-list").focus();
@@ -690,10 +706,8 @@ document.addEventListener("click", event => {
     } else if (action === "playList") {
         if (playback) native("togglePlayback", { token: playback.token });
         else if (visibleIds.length) {
-            playback = { token: String(++playbackSequence), ids: visibleIds, index: 0, paused: false };
-            renderEntries();
+            startPlayback(visibleIds);
             element("play-list").focus();
-            native("startPlayback", { token: playback.token, ids: playback.ids });
         }
     } else if (action === "stopList") {
         stopPlayback();
@@ -716,6 +730,16 @@ document.addEventListener("click", event => {
     }
 });
 
+function playFromRow(event) {
+    const row = event.target.closest("[data-playback-index]");
+    if (playback && row) startPlayback(playback.ids, Number(row.dataset.playbackIndex));
+}
+
+results.addEventListener("dblclick", playFromRow);
+results.addEventListener("click", event => {
+    if (event.detail === 0) playFromRow(event);
+});
+
 sidebar.addEventListener("contextmenu", event => {
     const row = event.target.closest(".sidebar-row");
     if (!row) return;
@@ -732,7 +756,7 @@ function showEntryMenu(row, x, y) {
     openContextMenu(x, y);
 }
 results.addEventListener("contextmenu", event => {
-    const row = event.target.closest("button.entry");
+    const row = event.target.closest('button[data-action="select"]');
     if (filter.type !== "folder" || !row) return;
     event.preventDefault();
     showEntryMenu(row, event.clientX, event.clientY);
@@ -743,7 +767,7 @@ document.addEventListener("keydown", event => {
         closeSidebarMenu(true);
         return;
     }
-    const row = event.target.closest?.("button.entry");
+    const row = event.target.closest?.('button[data-action="select"]');
     if (filter.type === "folder" && row && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
         event.preventDefault();
         const anchor = row.getBoundingClientRect();

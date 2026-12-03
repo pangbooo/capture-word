@@ -1,0 +1,199 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		CA17000000000000000000C9 /* CaptureWordApp.swift */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000065 /* CaptureWordApp.swift */; };
+		CA17000000000000000000CA /* EntryDetailView.swift */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000066 /* EntryDetailView.swift */; };
+		CA17000000000000000000CB /* ManualCaptureView.swift */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000067 /* ManualCaptureView.swift */; };
+		CA17000000000000000000CC /* SettingsView.swift */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000068 /* SettingsView.swift */; };
+		CA17000000000000000000CD /* Sketch.swift */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000069 /* Sketch.swift */; };
+		CA17000000000000000000CE /* WordbookStore.swift */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006A /* WordbookStore.swift */; };
+		CA17000000000000000000CF /* WordbookView.swift */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006B /* WordbookView.swift */; };
+		CA17000000000000000000D0 /* Wordbook.swift */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006C /* Wordbook.swift */; };
+		CA17000000000000000000D1 /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006D /* Assets.xcassets */; };
+		CA17000000000000000000D2 /* Xiaolai-Regular.ttf */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006E /* Xiaolai-Regular.ttf */; };
+		CA17000000000000000000D3 /* OFL-Xiaolai.txt */ = {isa = PBXBuildFile; fileRef = CA170000000000000000006F /* OFL-Xiaolai.txt */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		CA1700000000000000000065 /* CaptureWordApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CaptureWordApp.swift"; path = "Sources/CaptureWordApp.swift"; sourceTree = "<group>"; };
+		CA1700000000000000000066 /* EntryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EntryDetailView.swift"; path = "Sources/EntryDetailView.swift"; sourceTree = "<group>"; };
+		CA1700000000000000000067 /* ManualCaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualCaptureView.swift"; path = "Sources/ManualCaptureView.swift"; sourceTree = "<group>"; };
+		CA1700000000000000000068 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "Sources/SettingsView.swift"; sourceTree = "<group>"; };
+		CA1700000000000000000069 /* Sketch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Sketch.swift"; path = "Sources/Sketch.swift"; sourceTree = "<group>"; };
+		CA170000000000000000006A /* WordbookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WordbookStore.swift"; path = "Sources/WordbookStore.swift"; sourceTree = "<group>"; };
+		CA170000000000000000006B /* WordbookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WordbookView.swift"; path = "Sources/WordbookView.swift"; sourceTree = "<group>"; };
+		CA170000000000000000006C /* Wordbook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Wordbook.swift"; path = "../app/Sources/Wordbook.swift"; sourceTree = "<group>"; };
+		CA170000000000000000006D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "Resources/Assets.xcassets"; sourceTree = "<group>"; };
+		CA170000000000000000006E /* Xiaolai-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Xiaolai-Regular.ttf"; path = "../app/Resources/Interface/Xiaolai-Regular.ttf"; sourceTree = "<group>"; };
+		CA170000000000000000006F /* OFL-Xiaolai.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "OFL-Xiaolai.txt"; path = "../app/Resources/Interface/OFL-Xiaolai.txt"; sourceTree = "<group>"; };
+		CA170000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Resources/Info.plist; sourceTree = "<group>"; };
+		CA1700000000000000000005 /* CaptureWord.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = CaptureWord.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CA1700000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		CA1700000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				CA1700000000000000000065 /* CaptureWordApp.swift */,
+				CA1700000000000000000066 /* EntryDetailView.swift */,
+				CA1700000000000000000067 /* ManualCaptureView.swift */,
+				CA1700000000000000000068 /* SettingsView.swift */,
+				CA1700000000000000000069 /* Sketch.swift */,
+				CA170000000000000000006A /* WordbookStore.swift */,
+				CA170000000000000000006B /* WordbookView.swift */,
+				CA170000000000000000006C /* Wordbook.swift */,
+				CA170000000000000000006D /* Assets.xcassets */,
+				CA170000000000000000006E /* Xiaolai-Regular.ttf */,
+				CA170000000000000000006F /* OFL-Xiaolai.txt */,
+				CA170000000000000000000F /* Info.plist */,
+				CA1700000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		CA1700000000000000000004 /* Products */ = {isa = PBXGroup; children = (CA1700000000000000000005 /* CaptureWord.app */,); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		CA1700000000000000000002 /* CaptureWord */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA170000000000000000000A;
+			buildPhases = (CA1700000000000000000006, CA1700000000000000000008, CA1700000000000000000007);
+			buildRules = ();
+			dependencies = ();
+			name = CaptureWord;
+			productName = CaptureWord;
+			productReference = CA1700000000000000000005;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		CA1700000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = { LastSwiftUpdateCheck = 2630; LastUpgradeCheck = 2630; };
+			buildConfigurationList = CA1700000000000000000009;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", en, Base);
+			mainGroup = CA1700000000000000000003;
+			productRefGroup = CA1700000000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (CA1700000000000000000002);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CA1700000000000000000007 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CA17000000000000000000D1 /* Assets.xcassets */,
+				CA17000000000000000000D2 /* Xiaolai-Regular.ttf */,
+				CA17000000000000000000D3 /* OFL-Xiaolai.txt */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CA1700000000000000000006 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CA17000000000000000000C9 /* CaptureWordApp.swift */,
+				CA17000000000000000000CA /* EntryDetailView.swift */,
+				CA17000000000000000000CB /* ManualCaptureView.swift */,
+				CA17000000000000000000CC /* SettingsView.swift */,
+				CA17000000000000000000CD /* Sketch.swift */,
+				CA17000000000000000000CE /* WordbookStore.swift */,
+				CA17000000000000000000CF /* WordbookView.swift */,
+				CA17000000000000000000D0 /* Wordbook.swift */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		CA170000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_TESTABILITY = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		CA170000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		CA170000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = CaptureWord;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.captureword.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		CA170000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = CaptureWord;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.captureword.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		CA1700000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (CA170000000000000000000B, CA170000000000000000000C); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		CA170000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (CA170000000000000000000D, CA170000000000000000000E); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = CA1700000000000000000001 /* Project object */;
+}

@@ -24,5 +24,5 @@
 - `bash app/build.sh` 构建本机架构的独立 Mac 应用到 `dist/CaptureWord.app`。如需构建其他架构，设置 `CAPTUREWORD_ARCH`。
 - `bash app/package.sh` 可为已有构建生成 DMG。
 - 修改 Mac 界面时运行 `node --check app/Resources/Interface/wordbook.js` 和 `node --check app/Resources/Interface/popup.js`。
-- 手工验证从菜单栏打开、保存设置、筛选、编辑和收词浮层。用临时目录设置 `CAPTUREWORD_DATA_DIR` 隔离词本，或从命令行传入 `--wordbook` 启动时直接打开词本。
+- 手工验证启动时显示词本、从菜单栏重新打开、保存设置、筛选、编辑和收词浮层。用临时目录设置 `CAPTUREWORD_DATA_DIR` 隔离词本。
 - 用真实辅助功能权限验证跨 App 选区和快捷键。AI 联调使用临时测试文字和有效 Key，并说明实际验证范围。

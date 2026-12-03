@@ -37,3 +37,11 @@ bash app/package.sh
 The binary and bundled interface are built into `dist/CaptureWord.app`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture. The local build is ad hoc signed.
 
 See [product requirements](docs/REQUIREMENTS.md) and [project guidance](AGENTS.md) for the roadmap and Mac verification steps.
+
+## Run on iPhone
+
+Open [CaptureWord.xcodeproj](ios/CaptureWord.xcodeproj) in Xcode and run the **CaptureWord** scheme on an iPhone simulator or an iPhone with iOS 17 or later. For a physical device, select your signing team in the iOS target.
+
+Use **＋** to paste or enter text. For capture from another app, open **设置 → 设置快捷收词** for clipboard, Back Tap, Action Button, and Share Sheet setup. The **查词并收藏** action returns the lookup result to Shortcuts and can show a result notification when enabled. Add a local DeepSeek API Key in **设置** to generate definitions.
+
+The iPhone build uses a local wordbook. iCloud sync is pending.
