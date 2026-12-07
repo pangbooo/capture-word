@@ -1,5 +1,7 @@
 # CaptureWord Mac 1.1.6 功能测试报告
 
+当前版本的回归结果见 [CaptureWord Mac 1.1.12 测试报告](CaptureWord_Mac_1.1.12_Test_Report.md)。本页记录 1.1.6 至 1.1.8 的测试。
+
 测试日期为 2026 年 11 月 29 日（日本时间）。环境为 Apple 芯片 Mac、macOS 15.6（24G84）。
 
 ## 测试结论

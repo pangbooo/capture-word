@@ -6,7 +6,7 @@
 
 ## v1 · 查词和个人词本
 
-当前基线为已试用的 CaptureWord Mac 1.1.6。Mac 使用本地词本，iPhone 和双端同步是 v1 的后续交付。
+当前 Mac 发行基线为 CaptureWord 1.1.12。Mac 和仓库中的 iPhone 版本各使用本地词本，双端同步待联调。Mac 的实现和验证范围见 [界面设计](MAC_DESIGN.md) 与 [1.1.12 测试报告](CaptureWord_Mac_1.1.12_Test_Report.md)。
 
 ### 收词与释义
 
@@ -55,7 +55,7 @@
 
 ### Mac 试用安装
 
-- Mac 1.1.6 试用包面向 Apple 芯片的 Mac，要求 macOS 13 或更新版本。打开 DMG 后，将 CaptureWord 拖到 Applications，再从「应用程序」打开。
+- Mac 1.1.12 发行包面向 Apple 芯片的 Mac，要求 macOS 13 或更新版本。可下载 DMG 或 ZIP，打开或解压后将 CaptureWord 移到 Applications，再从「应用程序」打开。
 - 当前试用包采用临时签名。Apple 公证留待正式分发，首次在另一台 Mac 打开时可能出现开发者验证提示。
 - 顶部菜单栏用 CaptureWord App 的彩色图标，提供打开词本、设置和重新打开设置引导等入口。
 
@@ -64,7 +64,7 @@
 - 按确认的设计稿使用 Conceptual Sketch。暖纸色、铅笔墨、铅笔蓝、黄色荧光高亮、轻微不规则描边和硬边阴影。全套中文用小赖字体，英文沿用确认稿。
 - 验收覆盖跨 App 收词、浮层定位、离线保底、同词多出处、手动补原句、语言切换、整句拆解、查找和文件夹。重新打开应用后能找回记录。
 - iPhone 两个快捷入口和系统卡片需真机验证。同步验收包含两端分别离线新增、重连、编辑与删除，以及另一端能打开已有释义。
-- [Mac 1.1.6 与 iPhone v1 UI 设计稿](https://chatgpt.com/library?file_id=libfile_c03eaf6bf098819193cdd4ad46805171&account_id=personal)
+- [Mac 1.1.12 界面设计](MAC_DESIGN.md)
 
 ## v2 · 复习入口与拍照收词
 

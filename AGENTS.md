@@ -1,11 +1,12 @@
 # CaptureWord
 
-开始变更前阅读 [产品需求](docs/REQUIREMENTS.md)，确认本次工作涉及 Mac、iPhone 还是同步。保持已确认的交互和设计，遇到平台限制时以产品需求里的保底流程为准。
+开始变更前阅读 [产品需求](docs/REQUIREMENTS.md)，确认本次工作涉及 Mac、iPhone 还是同步。修改 Mac 界面时对照 [Mac 界面设计](docs/MAC_DESIGN.md)，遇到平台限制时以产品需求里的保底流程为准。
 
 ## 代码入口
 
 - `app/Sources/main.swift` 负责 Mac 菜单栏、Carbon 全局快捷键、AppKit 窗口、WebKit 消息桥、AI 请求编排和系统语音。
-- `app/Sources/Selection.swift` 负责从前台 App 读取选区。先尝试 Accessibility，必要时模拟复制并恢复剪贴板。
+- `app/Sources/Selection.swift` 负责从前台 App 读取选区以及通过辅助功能操作 Chrome 视频的暂停和续播。读取常规选区先尝试 Accessibility，必要时模拟复制并恢复剪贴板。
+- `app/Sources/SubtitleCapture.swift` 负责冻结画面、框选和本地 OCR。确认字幕和收藏沿用原生消息桥及词本。
 - `app/Sources/Wordbook.swift` 定义词条、出处、文件夹和持久化，并封装系统钥匙串与 DeepSeek 客户端。
 - `app/Resources/Interface/` 是 Mac 本地界面。HTML、CSS、JS 与小赖字体一起打包，主题变量统一在 `theme.css`。
 
@@ -26,3 +27,4 @@
 - 修改 Mac 界面时运行 `node --check app/Resources/Interface/wordbook.js` 和 `node --check app/Resources/Interface/popup.js`。
 - 手工验证启动时显示词本、从菜单栏重新打开、保存设置、筛选、编辑和收词浮层。用临时目录设置 `CAPTUREWORD_DATA_DIR` 隔离词本。
 - 用真实辅助功能权限验证跨 App 选区和快捷键。AI 联调使用临时测试文字和有效 Key，并说明实际验证范围。
+- 按 [Mac 1.1.12 测试报告](docs/CaptureWord_Mac_1.1.12_Test_Report.md) 复测框选、Chrome 前台、收藏后翻译开关和日期列表播放。验证 Chrome 实际暂停与续播时，同时启用辅助功能和屏幕录制权限，并记录使用的视频播放器。
