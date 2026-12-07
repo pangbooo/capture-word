@@ -69,8 +69,12 @@ final class HotkeyManager {
     private var shortcut: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var action: (() -> Void)?
-    private let signature: OSType = 0x43505744
+    private let signature: OSType
     private var nextID: UInt32 = 0
+
+    init(signature: OSType = 0x43505744) {
+        self.signature = signature
+    }
 
     func install(action: @escaping () -> Void) {
         self.action = action
@@ -170,6 +174,7 @@ final class LocalInterface: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
 private final class ClickableWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -181,10 +186,18 @@ private final class ClickableWebView: WKWebView {
     }
 }
 
+private final class LookupPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSynthesizerDelegate {
     private let hotkey = HotkeyManager()
+    private let subtitleHotkey = HotkeyManager(signature: 0x43575354)
     private let reader = SelectionReader()
+    private let subtitleCapture = SubtitleCapture()
+    private var capturingSubtitle = false
+    private var subtitleShortcutRegistered = false
     private let synthesizer = AVSpeechSynthesizer()
     private struct Playback {
         enum Phase { case speaking, waiting(TimeInterval), countingDown(TimeInterval) }
@@ -234,10 +247,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     private var lookupApplication: pid_t?
     private var popupExpiry: DispatchWorkItem?
     private var pendingPopup: DispatchWorkItem?
+    private var pendingSubtitle: SubtitleConfirmation?
 
     private struct LookupPresentation {
         let token: UUID
         let bounds: CGRect
+    }
+    private struct SubtitleConfirmation {
+        let origin: CaptureOrigin
+        let lookup: LookupPresentation
+        let sourcePID: pid_t
+        let resume: (() -> Void)?
+    }
+    private enum PopupPermission: String {
+        case accessibility, screenRecording
     }
     private var jobs: [UUID: UUID] = [:]
     private var lastCapture = -Double.infinity
@@ -252,6 +275,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             self, selector: #selector(frontApplicationChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         hotkey.install { [weak self] in self?.captureSelection() }
         shortcutRegistered = hotkey.register(book.data.preferences.hotkey)
+        subtitleHotkey.install { [weak self] in self?.captureSubtitle() }
+        subtitleShortcutRegistered = subtitleHotkey.register("opt+E")
         openBook()
     }
 
@@ -261,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if needsOnboarding, wordbookWindow?.isVisible == true { sendAccessibilityState() }
+        if needsOnboarding, wordbookWindow?.isVisible == true { sendPermissionState() }
     }
 
     private var needsOnboarding: Bool { !book.unavailable && (replayOnboarding || book.data.onboardingCompleted != true) }
@@ -345,11 +370,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
                 self.dismissPopup()
                 self.showBook(entry: id)
             }
-            if command == "permission" { self.dismissPopup(); self.requestAccessibility() }
+            if command == "accessibility" { self.dismissPopup(); self.openAccessibilitySettings() }
+            if command == "screenRecording" { self.dismissPopup(); self.openScreenRecordingSettings() }
+            if command == "subtitleReady", let pending = self.pendingSubtitle,
+               data["token"] as? String == pending.lookup.token.uuidString, self.popup.isVisible {
+                self.popup.makeKey()
+            }
+            if command == "confirmSubtitle" { self.saveSubtitle(data) }
         }
-        popup = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 288, height: 100),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        popup = LookupPanel(contentRect: NSRect(x: 0, y: 0, width: 288, height: 100),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         popup.isReleasedWhenClosed = false
+        popup.isFloatingPanel = true
         popup.hasShadow = true
         popup.hidesOnDeactivate = false
         popup.level = .floating
@@ -393,13 +425,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         if !NSWorkspace.shared.open(url) { requestAccessibility() }
     }
 
-    private func sendAccessibilityState() {
-        wordbookView.send("accessibility", AXIsProcessTrusted())
+    private func openScreenRecordingSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        if !NSWorkspace.shared.open(url) { _ = CGRequestScreenCaptureAccess() }
+    }
+
+    private func sendPermissionState() {
+        wordbookView.send("permissions", ["accessibility": AXIsProcessTrusted(),
+                                         "screenRecording": CGPreflightScreenCaptureAccess()])
     }
 
     private func utterance(for entry: WordEntry) -> AVSpeechUtterance {
         let phrase = AVSpeechUtterance(string: entry.text)
-        phrase.voice = AVSpeechSynthesisVoice(language: entry.actualLanguage.speechCode)
+        let language = entry.actualLanguage
+        // AppKit exposes the user's selected System Voice, including its exact quality variant.
+        let systemVoice = AVSpeechSynthesisVoice(identifier: NSSpeechSynthesizer.defaultVoice.rawValue)
+        if let systemVoice,
+           Locale.Language(identifier: systemVoice.language).languageCode?.identifier == language.rawValue {
+            phrase.voice = systemVoice
+        } else {
+            phrase.voice = AVSpeechSynthesisVoice(language: language.speechCode)
+        }
         return phrase
     }
 
@@ -471,7 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     private func finishOnboarding(_ payload: [String: Any]) {
         guard needsOnboarding else { return }
         guard AXIsProcessTrusted() else {
-            sendAccessibilityState()
+            sendPermissionState()
             notify("请先在系统设置中开启辅助功能。")
             return
         }
@@ -556,12 +602,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     }
 
     private func captureSelection() {
+        guard !capturingSubtitle else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastCapture > 0.65 else { return }
         lastCapture = now
         dismissPopup()
         guard AXIsProcessTrusted() else {
-            showPopup("需要辅助功能权限", status: "开启权限后即可读取选区。", permission: true)
+            showPopup("需要辅助功能权限", status: "开启权限后即可读取选区。", permission: .accessibility)
             return
         }
         let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -575,11 +622,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         }
     }
 
-    private func saveSelection(_ selection: Selection, startedAt: TimeInterval, sourcePID: pid_t?) {
+    private func captureSubtitle() {
+        guard !capturingSubtitle, let source = NSWorkspace.shared.frontmostApplication,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        dismissPopup()
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            showPopup("需要屏幕录制权限", status: "允许 CaptureWord 录制屏幕，再按 Option + E。",
+                      permission: .screenRecording)
+            return
+        }
+        capturingSubtitle = true
+        let context = reader.subtitleSource(in: source, pause: book.data.preferences.pauseVideoForSubtitle ?? true)
+        let input = book.data.preferences.input
+        Task { @MainActor in
+            var resume = context.resume
+            defer {
+                capturingSubtitle = false
+                resume?()
+            }
+            do {
+                guard let region = try await subtitleCapture.pickRegion(on: screen) else { return }
+                let image = region.image
+                let recognized = try await Task.detached(priority: .userInitiated) {
+                    try SubtitleCapture.recognize(image, input: input)
+                }.value
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == source.processIdentifier else { return }
+                guard !recognized.isEmpty else {
+                    showPopup("未识别到字幕", status: "请重新框选清晰的字幕。", bounds: region.bounds)
+                    return
+                }
+                confirmSubtitle(recognized, origin: context.origin, bounds: region.bounds,
+                                sourcePID: source.processIdentifier, resume: resume)
+                resume = nil
+            } catch {
+                showPopup("无法读取字幕", status: "请检查屏幕录制权限后重新框选。")
+            }
+        }
+    }
+
+    private func confirmSubtitle(_ recognized: String, origin: CaptureOrigin, bounds: CGRect,
+                                 sourcePID: pid_t, resume: (() -> Void)?) {
+        let lookup = preparePopup(bounds: bounds)
+        pendingSubtitle = SubtitleConfirmation(origin: origin, lookup: lookup, sourcePID: sourcePID, resume: resume)
+        lookupApplication = sourcePID
+        positionPopup(at: bounds, size: NSSize(width: 330, height: 148))
+        popup.makeFirstResponder(popupView.web)
+        popup.makeKeyAndOrderFront(nil)
+        popupView.send("popup", ["message": "确认字幕原文", "subtitle": recognized,
+                                "token": lookup.token.uuidString])
+    }
+
+    private func saveSubtitle(_ payload: [String: Any]) {
+        guard let pendingSubtitle, popup.isVisible,
+              payload["token"] as? String == pendingSubtitle.lookup.token.uuidString,
+              let rawText = payload["text"] as? String else { return }
+        let text = normalizedCapture(rawText)
+        guard !text.isEmpty else { return }
+        dismissPopup()
+        var origin = pendingSubtitle.origin
+        origin.sentence = text
+        saveSelection(Selection(text: text, origin: origin, bounds: pendingSubtitle.lookup.bounds),
+                      startedAt: ProcessInfo.processInfo.systemUptime, sourcePID: pendingSubtitle.sourcePID,
+                      showLookup: book.data.preferences.subtitleShowsTranslationPopup ?? true)
+    }
+
+    private func saveSelection(_ selection: Selection, startedAt: TimeInterval, sourcePID: pid_t?, showLookup: Bool = true) {
         do {
             let entry = try book.capture(selection.text, origin: selection.origin)
             defer { sendState() }
-            guard sourcePID == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            guard showLookup, sourcePID == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
                 if entry.reusableMeaning == nil { generate(entry.id) }
                 return
             }
@@ -614,33 +725,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     }
 
     private func showPopup(_ message: String, status: String, id: UUID? = nil,
-                           bounds: CGRect? = nil, permission: Bool = false) {
+                           bounds: CGRect? = nil, permission: PopupPermission? = nil) {
         presentPopup(message, status: status, id: id, lookup: preparePopup(bounds: bounds), permission: permission)
     }
 
     private func presentPopup(_ message: String, status: String, id: UUID?,
-                              lookup: LookupPresentation, loading: Bool = false, permission: Bool = false) {
+                              lookup: LookupPresentation, loading: Bool = false, permission: PopupPermission? = nil) {
         guard activePopup == lookup.token else { return }
         pendingPopup?.cancel()
         pendingPopup = nil
-        let anchor = lookup.bounds
+        let size = permission == nil ? NSSize(width: 288, height: 100) : NSSize(width: 330, height: 120)
+        positionPopup(at: lookup.bounds, size: size)
+        popupView.send("popup", ["message": message, "status": status,
+                                "id": id?.uuidString ?? "", "permission": permission?.rawValue ?? ""])
+        if permission != nil {
+            popup.makeFirstResponder(popupView.web)
+            popup.orderFrontRegardless()
+            popup.makeKey()
+        } else {
+            if !popup.isVisible { popup.orderFrontRegardless() }
+            expirePopup(token: lookup.token, loading: loading)
+        }
+    }
+
+    private func positionPopup(at anchor: CGRect, size: NSSize) {
+        popup.setContentSize(size)
         let center = CGPoint(x: anchor.midX, y: anchor.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
-            let size = popup.frame.size
             let below = anchor.minY - size.height - 6
             let y = below < frame.minY ? anchor.maxY + 6 : below
             popup.setFrameOrigin(NSPoint(x: min(max(anchor.minX, frame.minX), frame.maxX - size.width),
                                          y: min(max(y, frame.minY), frame.maxY - size.height)))
         }
-        popupState(message, status: status, id: id, permission: permission)
-        if !popup.isVisible { popup.orderFrontRegardless() }
-        expirePopup(token: lookup.token, loading: loading)
-    }
-
-    private func popupState(_ message: String, status: String, id: UUID?, permission: Bool = false) {
-        popupView.send("popup", ["message": message, "status": status,
-                                "id": id?.uuidString ?? "", "permission": permission])
     }
 
     private func expirePopup(token: UUID, loading: Bool) {
@@ -661,7 +778,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         popupExpiry = nil
         activePopup = nil
         lookupApplication = nil
+        let resume = pendingSubtitle?.resume
+        pendingSubtitle = nil
         popup.orderOut(nil)
+        popupView.send("popup", [String: String]())
+        resume?()
     }
 
     private func generate(_ id: UUID, lookup: LookupPresentation? = nil, preview: Bool = true) {
@@ -776,9 +897,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         payload["needsOnboarding"] = needsOnboarding
         payload["replayingOnboarding"] = replayOnboarding
         payload["accessibility"] = AXIsProcessTrusted()
+        payload["screenRecording"] = CGPreflightScreenCaptureAccess()
         payload["working"] = jobs.keys.map(\.uuidString)
         payload["storageUnavailable"] = book.unavailable
         payload["shortcutRegistered"] = shortcutRegistered
+        payload["subtitleShortcutRegistered"] = subtitleShortcutRegistered
         wordbookView.send("state", payload)
     }
 
@@ -792,7 +915,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         case "ready": sendState()
         case "permission": requestAccessibility()
         case "onboardingPermission": if needsOnboarding { openAccessibilitySettings() }
-        case "onboardingCheck": if needsOnboarding { sendAccessibilityState() }
+        case "onboardingScreenRecording": if needsOnboarding { openScreenRecordingSettings() }
+        case "onboardingCheck": if needsOnboarding { sendPermissionState() }
         case "cancelOnboarding":
             if replayOnboarding { replayOnboarding = false; sendState() }
         case "finishOnboarding": finishOnboarding(payload)
@@ -983,9 +1107,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         do {
             try savePreferences(key: newKey) { data in
                 data.preferences = Preferences(input: input, output: output, hotkey: shortcut,
-                                               playbackInterval: interval, playbackShowsTranslation: showTranslation)
+                                               playbackInterval: interval, playbackShowsTranslation: showTranslation,
+                                               pauseVideoForSubtitle: (payload["pauseVideoForSubtitle"] as? Bool) ?? previous.pauseVideoForSubtitle,
+                                               subtitleShowsTranslationPopup: (payload["subtitleShowsTranslationPopup"] as? Bool) ??
+                                                   previous.subtitleShowsTranslationPopup)
             }
             shortcutRegistered = true
+            if !subtitleShortcutRegistered { subtitleShortcutRegistered = subtitleHotkey.register("opt+E") }
             sendState()
             let removalPending = newKey == "" && book.data.apiKeyRemovalPending == true
             wordbookView.send("saved", removalPending ? "settingsKeyRemovalPending" : "settings")

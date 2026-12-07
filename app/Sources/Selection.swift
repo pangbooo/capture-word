@@ -11,6 +11,82 @@ struct Selection {
 final class SelectionReader {
     private var isReading = false
 
+    func subtitleSource(in app: NSRunningApplication, pause: Bool) -> (origin: CaptureOrigin, resume: (() -> Void)?) {
+        guard AXIsProcessTrusted() else { return (CaptureOrigin(app: app.localizedName), nil) }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.08)
+        let window = element(application, kAXFocusedWindowAttribute)
+        let focused = element(application, kAXFocusedUIElementAttribute)
+        let origin = CaptureOrigin(app: app.localizedName,
+                                   title: window.flatMap { attribute($0, kAXTitleAttribute) as? String },
+                                   url: location(focused, window))
+        if pause, app.bundleIdentifier == "com.google.Chrome", let window {
+            return (origin, pauseVideo(in: window, pid: app.processIdentifier))
+        }
+        return (origin, nil)
+    }
+
+    private enum VideoAction {
+        case play, pause
+    }
+
+    private func videoAction(for node: AXUIElement) -> VideoAction? {
+        let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(node, $0) as? String }
+        for label in labels {
+            let title = label.split(whereSeparator: { $0 == "(" || $0 == "（" }).first ?? ""
+            switch title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "pause", "pause video", "pause playback", "暂停", "暂停播放", "暂停视频",
+                 "暫停", "暫停播放", "一時停止", "動画を一時停止":
+                return .pause
+            case "play", "play video", "play playback", "resume", "resume playback", "播放", "播放视频",
+                 "继续播放", "繼續播放", "再生", "動画を再生":
+                return .play
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
+    private func pauseVideo(in window: AXUIElement, pid: pid_t) -> (() -> Void)? {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.35
+        var pending = [(window, false)]
+        var next = 0
+        while next < pending.count, next < 180, ProcessInfo.processInfo.systemUptime < deadline {
+            let (node, inPage) = pending[next]
+            next += 1
+            let role = attribute(node, kAXRoleAttribute) as? String
+            if inPage, role == kAXButtonRole || role == kAXCheckBoxRole, videoAction(for: node) == .pause,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                let parent = element(node, kAXParentAttribute)
+                if AXUIElementPerformAction(node, kAXPressAction as CFString) == .success {
+                    return { [weak self] in
+                        guard let self else { return }
+                        switch self.videoAction(for: node) {
+                        case .play:
+                            _ = AXUIElementPerformAction(node, kAXPressAction as CFString)
+                        case .pause:
+                            break
+                        case nil:
+                            // Some players replace the button when switching between Play and Pause.
+                            guard let parent, let children = self.attribute(parent, kAXChildrenAttribute) as? [AXUIElement] else { return }
+                            let candidates = children.prefix(25).filter {
+                                self.attribute($0, kAXRoleAttribute) as? String == role && self.videoAction(for: $0) == .play
+                            }
+                            if candidates.count == 1, let play = candidates.first {
+                                _ = AXUIElementPerformAction(play, kAXPressAction as CFString)
+                            }
+                        }
+                    }
+                }
+            }
+            let inWebArea = inPage || role == "AXWebArea"
+            let children = (attribute(node, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+            pending.append(contentsOf: children.prefix(max(0, 400 - pending.count)).map { ($0, inWebArea) })
+        }
+        return nil
+    }
+
     func read(completion: @escaping (Selection?) -> Void) {
         guard !isReading else { return }
         guard let app = NSWorkspace.shared.frontmostApplication else { completion(nil); return }

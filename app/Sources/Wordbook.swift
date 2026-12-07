@@ -41,6 +41,8 @@ struct Preferences: Codable, Equatable {
     var hotkey = "opt+W"
     var playbackInterval: Double?
     var playbackShowsTranslation: Bool?
+    var pauseVideoForSubtitle: Bool?
+    var subtitleShowsTranslationPopup: Bool?
 
     var secondsBetweenEntries: Double { playbackInterval ?? 1 }
 }

@@ -20,7 +20,7 @@
       <input id="search" type="search" placeholder="搜索原文、释义或原句" aria-label="搜索原文、释义或原句">
       <div class="list-heading">
         <h2 id="list-title">最近收藏</h2>
-        <div id="list-playback" class="list-playback" hidden>
+        <div id="list-playback" class="list-playback">
           <button id="play-list" type="button" class="outline" data-action="playList">播放列表</button>
           <button id="stop-list" type="button" class="outline" data-action="stopList" hidden>停止</button>
         </div>
@@ -74,7 +74,12 @@
           <label for="hotkey">查词并收藏<small>例如 opt+W 或 cmd+shift+K。</small></label>
           <input id="hotkey" class="shortcut" name="hotkey" required>
         </div>
-        <button type="button" class="outline dashed" data-action="permission">开启 macOS 辅助功能</button>
+        <div class="setting-row">
+          <label for="subtitle-hotkey">框选视频字幕<small id="subtitle-shortcut-status" hidden>快捷键未注册，请检查 Option + E 是否被占用。</small></label>
+          <input id="subtitle-hotkey" class="shortcut" value="Option + E" readonly>
+        </div>
+        <label class="check-row"><input type="checkbox" name="pauseVideoForSubtitle">框选字幕时尝试暂停 Chrome 视频</label>
+        <label class="check-row"><input type="checkbox" name="subtitleShowsTranslationPopup">收藏字幕后显示翻译浮层</label>
       </fieldset>
       <div class="form-actions">
         <button id="settings-cancel" type="button" class="outline">取消</button>
@@ -85,21 +90,28 @@
   <main id="onboarding" class="onboarding" hidden>
     <form id="onboarding-form">
       <ol class="onboarding-steps" aria-label="首次使用步骤">
-        <li data-step-label="0"><span class="step-number">1</span><span>开启辅助功能</span></li>
+        <li data-step-label="0"><span class="step-number">1</span><span>开启权限</span></li>
         <li data-step-label="1"><span class="step-number">2</span><span>配置语言</span></li>
         <li data-step-label="2"><span class="step-number">3</span><span>配置 API Key</span></li>
       </ol>
       <section data-step-panel="0" aria-labelledby="onboarding-permission-title">
-        <h1 id="onboarding-permission-title" tabindex="-1">开启辅助功能</h1>
-        <p>允许 CaptureWord 读取你选中的文字，就能在其他 App 里收词。</p>
-        <div class="original permission-card">
-          <h2>在系统设置中找到并开启 CaptureWord</h2>
-          <p>系统设置 › 隐私与安全性 › 辅助功能</p>
-          <p class="meta">列表没有 CaptureWord 时，点「＋」把 App 加进去。</p>
+        <h1 id="onboarding-permission-title" tabindex="-1">开启 macOS 权限</h1>
+        <p>在系统设置的「隐私与安全性」中允许 CaptureWord。列表没有 CaptureWord 时，可以点「＋」添加。</p>
+        <div class="permission-cards">
+          <div class="original permission-card">
+            <h2>辅助功能</h2>
+            <p class="meta">读取其他 App 中选中的文字。</p>
+            <p id="onboarding-permission-status" aria-live="polite"></p>
+            <button type="button" class="outline primary" id="onboarding-open-permission">打开辅助功能设置</button>
+          </div>
+          <div class="original permission-card">
+            <h2>屏幕录制</h2>
+            <p class="meta">框选视频字幕并在本机识别。</p>
+            <p id="onboarding-screen-status" aria-live="polite"></p>
+            <button type="button" class="outline" id="onboarding-open-screen">打开屏幕录制设置</button>
+          </div>
         </div>
-        <p id="onboarding-permission-status" aria-live="polite"></p>
         <div class="form-actions wizard-actions">
-          <button type="button" class="outline primary" id="onboarding-open-permission">打开系统设置</button>
           <button type="button" class="outline" id="onboarding-next-permission" disabled>下一步</button>
         </div>
       </section>

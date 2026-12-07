@@ -180,7 +180,6 @@ function renderEntries() {
     title.textContent = playback ? "列表播放" : query ? "搜索结果" :
         activeFolder?.name ?? (filter.type === "source" && visible.length ? source(visible[0].records[0]) : "最近收藏");
     element("search").hidden = Boolean(playback);
-    element("list-playback").hidden = !playback && !["folder", "source", "sourceFolder"].includes(filter.type);
     element("play-list").disabled = !playback && !visibleIds.length;
     element("play-list").textContent = playback ? (playback.paused ? "继续" : "暂停") : "播放列表";
     element("stop-list").hidden = !playback;
@@ -491,6 +490,8 @@ function setSettings(visible) {
         preferences.elements.hotkey.value = state.preferences.hotkey;
         preferences.elements.playbackInterval.value = state.preferences.playbackInterval ?? 1;
         preferences.elements.playbackShowsTranslation.checked = state.preferences.playbackShowsTranslation ?? false;
+        preferences.elements.pauseVideoForSubtitle.checked = state.preferences.pauseVideoForSubtitle ?? true;
+        preferences.elements.subtitleShowsTranslationPopup.checked = state.preferences.subtitleShowsTranslationPopup ?? true;
         preferences.elements.clearKey.checked = false;
         element("api-key").placeholder = state.hasKey ? "************" : "";
         element("key-state").textContent = state.keyRemovalPending ? "已停用 · 钥匙串条目待清除。" :
@@ -501,14 +502,17 @@ function setSettings(visible) {
     }
 }
 
-function updateOnboardingPermission(trusted) {
-    state.accessibility = trusted;
-    element("onboarding-permission-status").textContent = trusted ?
+function updateOnboardingPermissions({ accessibility, screenRecording }) {
+    state.accessibility = accessibility;
+    state.screenRecording = screenRecording;
+    element("onboarding-permission-status").textContent = accessibility ?
         "权限状态 · 已开启，可以继续。" : "权限状态 · 未开启。返回 CaptureWord 后会检查权限。";
+    element("onboarding-screen-status").textContent = screenRecording ?
+        "权限状态 · 已开启。" : "权限状态 · 未开启，可以稍后设置。";
     const next = element("onboarding-next-permission");
-    next.disabled = !trusted;
-    next.classList.toggle("primary", trusted);
-    if (!trusted && onboardingStep !== 0) showOnboardingStep(0);
+    next.disabled = !accessibility;
+    next.classList.toggle("primary", accessibility);
+    if (!accessibility && onboardingStep !== 0) showOnboardingStep(0);
 }
 
 function showOnboardingStep(step) {
@@ -540,7 +544,7 @@ function showOnboarding() {
     element("onboarding-reveal").textContent = "显示";
     element("onboarding-key-status").textContent = state.hasKey ?
         "已配置 API Key。留空可保留原来的 Key。" : "API Key 保存在这台 Mac 的钥匙串。";
-    updateOnboardingPermission(state.accessibility);
+    updateOnboardingPermissions(state);
     updateOnboardingButtons();
     showOnboardingStep(0);
 }
@@ -584,10 +588,11 @@ window.captureWordReceive = (event, payload) => {
         }
         if (state.storageUnavailable) notice("词本无法读取。原文件已保留。");
         else if (!state.shortcutRegistered) notice("快捷键未注册，请在设置中更换。");
+        element("subtitle-shortcut-status").hidden = state.subtitleShortcutRegistered !== false;
         if (state.needsOnboarding && (!receivedState || !previous.needsOnboarding)) {
             showOnboarding();
         } else if (state.needsOnboarding) {
-            updateOnboardingPermission(state.accessibility);
+            updateOnboardingPermissions(state);
         } else if (!receivedState || previous.needsOnboarding) {
             onboardingKey.value = "";
             setSettings(false);
@@ -602,8 +607,8 @@ window.captureWordReceive = (event, payload) => {
         playback = payload.ended ? undefined : { ...playback, ...payload };
         renderEntries();
         if (stoppedWithFocus) element("play-list").focus();
-    } else if (event === "accessibility" && state.needsOnboarding) {
-        updateOnboardingPermission(payload);
+    } else if (event === "permissions" && state.needsOnboarding) {
+        updateOnboardingPermissions(payload);
     } else if (event === "pastedKey") {
         const visibleField = state.needsOnboarding && onboardingStep === 2 ? "onboarding-api-key" :
             (openSettings ? "api-key" : "");
@@ -880,7 +885,9 @@ preferences.addEventListener("submit", event => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(preferences));
     native("settings", { ...data, clearKey: preferences.elements.clearKey.checked,
-        playbackShowsTranslation: preferences.elements.playbackShowsTranslation.checked });
+        playbackShowsTranslation: preferences.elements.playbackShowsTranslation.checked,
+        pauseVideoForSubtitle: preferences.elements.pauseVideoForSubtitle.checked,
+        subtitleShowsTranslationPopup: preferences.elements.subtitleShowsTranslationPopup.checked });
 });
 for (const field of [element("api-key"), onboardingKey]) {
     field.addEventListener("keydown", event => {
@@ -891,6 +898,7 @@ for (const field of [element("api-key"), onboardingKey]) {
     });
 }
 element("onboarding-open-permission").addEventListener("click", () => native("onboardingPermission"));
+element("onboarding-open-screen").addEventListener("click", () => native("onboardingScreenRecording"));
 element("onboarding-next-permission").addEventListener("click", () => {
     if (state.accessibility) { notice(""); showOnboardingStep(1); }
 });
