@@ -60,7 +60,7 @@ bash app/package.sh
 
 The binary and bundled interface are built into `dist/CaptureWord.app`. The first build downloads the pinned video components into `app/.build/video-tools`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture that your Mac can run. The local build is ad hoc signed.
 
-See the [product requirements](docs/REQUIREMENTS.md), [Mac interface design](docs/MAC_DESIGN.md), [Mac 1.1.12 test report](docs/CaptureWord_Mac_1.1.12_Test_Report.md), and [project guidance](AGENTS.md).
+See the [product requirements](docs/REQUIREMENTS.md), [Mac 1.1.19 interface design](docs/MAC_DESIGN.md), [Mac 1.1.19 test report](docs/CaptureWord_Mac_1.1.19_Test_Report.md), and [project guidance](AGENTS.md).
 
 ## Run on iPhone
 
