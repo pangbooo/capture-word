@@ -22,6 +22,10 @@ xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macosx13.0" \
     -module-cache-path "$MODULE_CACHE" "$APP_DIR"/Sources/*.swift \
     -o "$STAGED_BUNDLE/Contents/MacOS/$APP_NAME"
 cp -R "$APP_DIR/Resources/Interface" "$STAGED_BUNDLE/Contents/Resources/"
+echo "--- Staging video tools ---"
+bash "$APP_DIR/stage-video-tools.sh" "$ARCH" "$STAGED_BUNDLE/Contents/Resources/VideoTools"
+echo "--- Staging FFmpeg ---"
+bash "$APP_DIR/stage-ffmpeg.sh" "$ARCH" "$STAGED_BUNDLE/Contents/Resources/VideoTools"
 
 # Create Info.plist
 cat > "$STAGED_BUNDLE/Contents/Info.plist" << 'PLIST'
@@ -46,13 +50,15 @@ cat > "$STAGED_BUNDLE/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.12</string>
+    <string>1.1.19</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>24</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>CaptureWord 在没有可读字幕时，用本机语音识别将视频对白转为文字。</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright 2026. All rights reserved.</string>
 </dict>

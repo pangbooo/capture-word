@@ -7,16 +7,21 @@
   <title>CaptureWord</title>
   <link href="theme.css" rel="stylesheet">
   <script src="wordbook.js" defer></script>
+  <script src="video.js" defer></script>
 </head>
 <body>
   <header class="toolbar">
     <span class="brand">CaptureWord</span>
+    <nav id="app-mode" class="app-mode" aria-label="工作模式" hidden>
+      <button class="outline" id="mode-book" type="button" aria-current="page">词本</button>
+      <button class="outline" id="mode-video" type="button">视频模式</button>
+    </nav>
     <button class="outline" id="settings-button" type="button">设置</button>
   </header>
   <section id="notice" class="notice" role="status" aria-live="polite" hidden></section>
   <main id="book" class="book" hidden>
     <nav class="sidebar" id="sidebar" aria-label="词本分类"></nav>
-    <section class="results" aria-label="词条列表">
+    <section class="results" id="word-results" aria-label="词条列表">
       <input id="search" type="search" placeholder="搜索原文、释义或原句" aria-label="搜索原文、释义或原句">
       <div class="list-heading">
         <h2 id="list-title">最近收藏</h2>
@@ -28,6 +33,56 @@
       <div id="entries"></div>
     </section>
     <article class="detail" id="detail" aria-label="词条详情"></article>
+    <section id="video-history" class="results" aria-label="视频词条" hidden>
+      <h2>提取历史</h2>
+      <p id="video-history-empty" class="meta">提取对白后，视频会出现在这里。</p>
+      <div id="video-history-list"></div>
+    </section>
+    <article id="video-history-detail" class="detail" aria-label="视频对白" hidden>
+      <header id="video-history-heading" hidden>
+        <div class="video-title-bar">
+          <h1 id="video-history-title"></h1>
+          <div id="video-history-playback" class="list-playback" hidden>
+            <button id="video-history-play" type="button" class="outline">播放剧集</button>
+            <button id="video-history-stop" type="button" class="outline" hidden>停止</button>
+          </div>
+        </div>
+        <p id="video-history-count" class="meta" aria-live="polite"></p>
+        <p id="video-history-source" class="meta">来源 · <span id="video-history-origin"></span><button id="video-history-website" class="text-button" type="button"></button></p>
+      </header>
+      <div id="video-history-columns" class="video-line video-columns" aria-hidden="true" hidden>
+        <span>时间</span><span>角色</span><span>对白</span><span>操作</span>
+      </div>
+      <ol id="video-history-lines" class="video-lines" aria-label="对白"></ol>
+    </article>
+  </main>
+  <main id="video" class="video-study" aria-label="视频模式" hidden>
+    <form id="video-import" class="video-import">
+      <input type="url" id="video-url" required placeholder="输入视频网址" aria-label="视频网址" spellcheck="false">
+      <button type="submit" id="video-start" class="outline primary">提取对白</button>
+      <button type="button" id="video-cancel" class="outline" hidden>取消提取</button>
+    </form>
+    <form id="video-episode-form" class="video-episode">
+      <label>剧集名<input id="video-series" maxlength="100" autocomplete="off" placeholder="从视频识别，可修改"></label>
+      <label>集数<input id="video-episode" maxlength="24" autocomplete="off" placeholder="如第 3 集或 S02E03"></label>
+      <label>对白语言<select id="video-input">
+        <option value="automatic">自动</option><option value="en">英语</option>
+        <option value="ja">日语</option><option value="zh">中文</option>
+      </select></label>
+      <button type="submit" id="video-apply" class="outline" disabled>更新出处</button>
+    </form>
+    <p id="video-status" class="meta" role="status" hidden></p>
+    <div class="video-heading">
+      <div class="video-title-bar">
+        <h1 id="video-title" hidden></h1>
+        <div id="video-playback" class="list-playback" hidden>
+          <button id="video-play" type="button" class="outline">播放剧集</button>
+          <button id="video-stop" type="button" class="outline" hidden>停止</button>
+        </div>
+      </div>
+      <span id="video-count" class="meta" aria-live="polite"></span>
+    </div>
+    <ol id="video-lines" class="video-lines" aria-label="对白"></ol>
   </main>
   <main id="settings" class="settings" hidden>
     <form id="preferences">

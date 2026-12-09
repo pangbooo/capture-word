@@ -40,6 +40,7 @@ let presented;
 let expandedOriginRecords = false;
 let activeEditor;
 let openSettings = false;
+let videoMode = false;
 let receivedState = false;
 let onboardingStep = 0;
 let finishingOnboarding = false;
@@ -145,7 +146,8 @@ function renderSidebar() {
         <section><div class="section-heading"><h3>我的文件夹</h3>
             ${button("newFolder", "+ 新建文件夹", 'data-section="personal"', "dashed")}</div>
         ${state.folders.map(folder => folderRow(folder, "personal")).join("") ||
-            '<p class="meta">还没有自建文件夹</p>'}</section>`;
+            '<p class="meta">还没有自建文件夹</p>'}</section>
+        <section>${filterButton("video", "", "视频词条")}</section>`;
     sidebar.scrollTop = scroll;
 }
 
@@ -165,6 +167,16 @@ function recordsInFilter(entry) {
 }
 
 function renderEntries() {
+    const history = filter.type === "video";
+    element("book").classList.toggle("show-video-history", history);
+    element("word-results").hidden = history;
+    detail.hidden = history;
+    element("video-history").hidden = !history;
+    element("video-history-detail").hidden = !history;
+    if (history) {
+        window.renderVideoHistory(state.videoHistory ?? []);
+        return;
+    }
     const query = element("search").value.trim().toLocaleLowerCase();
     const visible = state.entries.map(entry => ({ entry, records: recordsInFilter(entry) }))
         .filter(({ entry, records }) => records.length && (!query || [
@@ -369,8 +381,9 @@ function openEditor(action, entry, record, organization = {}) {
     const fields = element("editor-fields");
     const submit = element("submit-dialog");
     submit.hidden = action === "addToFolder";
-    submit.textContent = { folder: "创建", remove: "删除词条", removeOrigin: "删除记录", deleteFolder: "确认删除" }[action] || "保存";
-    submit.classList.toggle("danger", ["remove", "removeOrigin", "deleteFolder"].includes(action));
+    submit.textContent = { folder: "创建", remove: "删除词条", removeOrigin: "删除记录", deleteFolder: "确认删除",
+        videoDelete: "删除历史" }[action] || "保存";
+    submit.classList.toggle("danger", ["remove", "removeOrigin", "deleteFolder", "videoDelete"].includes(action));
     element("editor-cancel").textContent = action === "addToFolder" ? "完成" : "取消";
     element("dialog-notice").hidden = true;
     if (["folder", "renameFolder", "renameSource"].includes(action)) {
@@ -394,6 +407,15 @@ function openEditor(action, entry, record, organization = {}) {
             <small class="meta">${keep}</small></label>
             <label><span><input type="radio" name="disposition" value="delete" required> 一并删除</span>
             <small class="meta">${remove}</small></label>`;
+    } else if (action === "videoRename") {
+        title.textContent = "重命名视频";
+        fields.innerHTML = '<label>标题<input name="name" maxlength="160" autofocus></label>' +
+            '<p class="meta">留空可恢复默认标题。</p>';
+        const name = fields.querySelector("input");
+        name.value = entry.title;
+    } else if (action === "videoDelete") {
+        title.textContent = `删除「${entry.title}」的提取历史？`;
+        fields.textContent = "再次提取时会重新读取视频。已收藏的句子仍保留在词本中。";
     } else if (action === "addSourceEntries") {
         title.textContent = "添加到文件夹";
         const count = state.entries.filter(entry => entry.origins.some(record => sourceKey(record) === organization.source)).length;
@@ -480,9 +502,13 @@ function setSettings(visible) {
     openSettings = visible;
     onboarding.hidden = true;
     element("settings-button").hidden = false;
-    element("book").hidden = visible;
+    element("app-mode").hidden = visible;
+    element("book").hidden = visible || videoMode;
+    element("video").hidden = visible || !videoMode;
     element("settings").hidden = !visible;
-    element("settings-button").textContent = visible ? "返回词本" : "设置";
+    element("settings-button").textContent = visible ? (videoMode ? "返回视频模式" : "返回词本") : "设置";
+    element("mode-book").setAttribute("aria-current", videoMode ? "false" : "page");
+    element("mode-video").setAttribute("aria-current", videoMode ? "page" : "false");
     preferences.elements.key.value = "";
     if (visible) {
         preferences.elements.input.value = state.preferences.input;
@@ -532,7 +558,10 @@ function showOnboardingStep(step) {
 function showOnboarding() {
     stopPlayback();
     openSettings = false;
+    videoMode = false;
+    element("app-mode").hidden = true;
     element("book").hidden = true;
+    element("video").hidden = true;
     element("settings").hidden = true;
     element("settings-button").hidden = !state.replayingOnboarding;
     element("settings-button").textContent = "返回词本";
@@ -601,12 +630,15 @@ window.captureWordReceive = (event, payload) => {
         closeSidebarMenu();
         renderSidebar();
         renderEntries();
+        window.syncVideoRows(state.entries);
     } else if (event === "playback" && playback?.token === payload.token) {
         const stoppedWithFocus = payload.ended && (document.activeElement === element("stop-list") ||
             results.contains(document.activeElement));
         playback = payload.ended ? undefined : { ...playback, ...payload };
         renderEntries();
         if (stoppedWithFocus) element("play-list").focus();
+    } else if (event === "playback") {
+        window.updateVideoPlayback(payload);
     } else if (event === "permissions" && state.needsOnboarding) {
         updateOnboardingPermissions(payload);
     } else if (event === "pastedKey") {
@@ -640,6 +672,7 @@ window.captureWordReceive = (event, payload) => {
         }
     } else if (event === "select") {
         stopPlayback();
+        videoMode = false;
         setSettings(false);
         filter = { type: "all", value: "" };
         element("search").value = "";
@@ -648,6 +681,8 @@ window.captureWordReceive = (event, payload) => {
         renderEntries();
     } else if (event === "settings") {
         setSettings(true);
+    } else if (event.startsWith("video")) {
+        window.receiveVideo(event, payload);
     } else if (event === "saved") {
         if (payload === "reviewWords") {
             const restore = reviewing === selected;
@@ -702,6 +737,9 @@ document.addEventListener("click", event => {
         if (row === sidebarMenuTarget) { closeSidebarMenu(); return; }
         const anchor = target.getBoundingClientRect();
         showSidebarMenu(row, anchor.right, anchor.bottom);
+    } else if (action === "renameVideoHistory" || action === "deleteVideoHistory") {
+        const video = state.videoHistory?.find(record => record.id === id);
+        if (video) openEditor(action === "renameVideoHistory" ? "videoRename" : "videoDelete", video);
     } else if (action === "newFolder") {
         openEditor("folder", undefined, undefined, { section });
     } else if (["renameFolder", "renameSource", "moveSource", "deleteFolder", "addSourceEntries"].includes(action)) {
@@ -870,6 +908,18 @@ element("settings-button").addEventListener("click", () => {
     else if (!state.needsOnboarding) setSettings(!openSettings);
 });
 element("settings-cancel").addEventListener("click", () => setSettings(false));
+element("mode-book").addEventListener("click", () => {
+    videoMode = false;
+    setSettings(false);
+});
+element("mode-video").addEventListener("click", () => {
+    stopPlayback();
+    renderEntries();
+    closeSidebarMenu();
+    videoMode = true;
+    setSettings(false);
+    element("video-url").focus();
+});
 element("search").addEventListener("input", renderEntries);
 element("editor-cancel").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => { activeEditor = undefined; element("submit-dialog").disabled = false; });

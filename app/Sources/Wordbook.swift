@@ -47,6 +47,65 @@ struct Preferences: Codable, Equatable {
     var secondsBetweenEntries: Double { playbackInterval ?? 1 }
 }
 
+struct VideoEpisode: Codable, Equatable {
+    let series: String
+    let episode: String
+
+    var name: String { episode.isEmpty ? series : "\(series)_\(episode)" }
+    var key: String { "video:\(series.utf8.count):\(series)\(episode)".precomposedStringWithCanonicalMapping }
+}
+
+struct VideoOrigin: Codable, Equatable {
+    var episode: VideoEpisode
+    let seconds: Double?
+    let speaker: String?
+    var studyID: UUID?
+    var lineIndex: Int?
+}
+
+struct VideoLine: Codable {
+    let seconds: Double
+    let text: String
+    let speaker: String?
+}
+
+struct VideoTranscript: Codable {
+    let title: String
+    let series: String
+    let episode: String
+    let input: InputLanguage
+    let lines: [VideoLine]
+    var source = "视频字幕"
+    var speechRevision: Int?
+}
+
+struct VideoStudy: Codable, Identifiable {
+    var id = UUID()
+    let url: URL
+    let input: InputLanguage
+    let transcript: VideoTranscript
+    var episode: VideoEpisode
+    var ignored: Set<Int> = []
+    var historyTitle: String?
+
+    var displayTitle: String {
+        if let historyTitle { return historyTitle }
+        return episode.displayTitle(fallback: transcript.title)
+    }
+}
+
+extension VideoEpisode {
+    func displayTitle(fallback: String) -> String {
+        guard !episode.isEmpty else { return fallback }
+        let parts = episode.uppercased().split(separator: "E", omittingEmptySubsequences: false)
+        if parts.count == 2, parts[0].hasPrefix("S"),
+           let season = Int(parts[0].dropFirst()), let number = Int(parts[1]) {
+            return "\(series) · 第 \(season) 季第 \(number) 集"
+        }
+        return "\(series) · \(episode)"
+    }
+}
+
 struct CaptureOrigin: Codable, Identifiable, Equatable {
     var id = UUID()
     var date = Date()
@@ -54,6 +113,7 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
     var title: String?
     var url: URL?
     var sentence: String?
+    var video: VideoOrigin?
 
     private var website: String? {
         guard let host = url?.host?.lowercased(), !host.isEmpty else { return nil }
@@ -61,12 +121,14 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
     }
 
     var sourceKey: String {
+        if let video { return video.episode.key }
         if let website { return "web:\(website)" }
         if let app, !app.isEmpty { return "app:\(app)" }
         return "unknown"
     }
 
     var sourceName: String {
+        if let video { return video.episode.name }
         if let website { return website }
         if let app, !app.isEmpty { return app }
         return "未记录出处"
@@ -208,6 +270,101 @@ struct WordbookData: Codable {
     var apiKeyRemovalPending: Bool?
     var sourceFolders: [SourceFolder]?
     var sourceNames: [String: String]?
+    var videoStudies: [VideoStudy]?
+
+    mutating func recordVideoStudy(_ study: VideoStudy, replacing previous: VideoStudy?) {
+        guard let previous, let index = videoStudies?.firstIndex(where: { $0.id == previous.id }) else {
+            videoStudies = [study] + (videoStudies ?? [])
+            return
+        }
+        var study = study
+        var candidates = Dictionary(grouping: study.transcript.lines.indices) { study.transcript.lines[$0].text }
+        var remapped: [Int: Int] = [:]
+        for (oldIndex, line) in previous.transcript.lines.enumerated() {
+            guard let newIndex = candidates[line.text]?.min(by: {
+                abs(study.transcript.lines[$0].seconds - line.seconds) < abs(study.transcript.lines[$1].seconds - line.seconds)
+            }), abs(study.transcript.lines[newIndex].seconds - line.seconds) <= 3 else { continue }
+            remapped[oldIndex] = newIndex
+            candidates[line.text]?.removeAll { $0 == newIndex }
+        }
+        study.ignored = Set(previous.ignored.compactMap { remapped[$0] })
+        for entry in entries.indices {
+            for origin in entries[entry].origins.indices where entries[entry].origins[origin].video?.studyID == previous.id {
+                let line = entries[entry].origins[origin].video?.lineIndex.flatMap { remapped[$0] }
+                entries[entry].origins[origin].video?.lineIndex = line
+                entries[entry].origins[origin].video?.studyID = line == nil ? nil : study.id
+            }
+        }
+        videoStudies?[index] = study
+    }
+
+    mutating func removeVideoStudy(_ id: UUID) {
+        videoStudies?.removeAll { $0.id == id }
+        for entry in entries.indices {
+            for origin in entries[entry].origins.indices where entries[entry].origins[origin].video?.studyID == id {
+                entries[entry].origins[origin].video?.studyID = nil
+                entries[entry].origins[origin].video?.lineIndex = nil
+            }
+        }
+    }
+
+    func savedLines(in study: VideoStudy) -> [Int: UUID] {
+        var saved: [Int: UUID] = [:]
+        for entry in entries {
+            for origin in entry.origins where origin.url == study.url {
+                guard let video = origin.video else { continue }
+                if video.studyID == study.id, let index = video.lineIndex {
+                    saved[index] = entry.id
+                }
+            }
+        }
+        return saved
+    }
+
+    mutating func capture(_ text: String, origin: CaptureOrigin, input: InputLanguage) -> WordEntry {
+        let language = input.resolved(for: text)
+        if let index = entries.firstIndex(where: { $0.matches(text: text, language: language) }) {
+            if let existing = entries[index].origins.firstIndex(where: {
+                guard let old = $0.video, let new = origin.video else { return false }
+                return $0.url == origin.url && old.seconds == new.seconds && old.episode == new.episode &&
+                    (old.studyID == nil || (old.studyID == new.studyID && old.lineIndex == new.lineIndex))
+            }) {
+                if entries[index].origins[existing].video?.studyID == nil {
+                    entries[index].origins[existing].video = origin.video
+                }
+            } else {
+                entries[index].origins.append(origin)
+            }
+            return entries[index]
+        }
+        let entry = WordEntry(text: text, detected: language, input: input,
+                              output: preferences.output, origins: [origin])
+        entries.append(entry)
+        return entry
+    }
+
+    mutating func renameVideo(at url: URL, from old: VideoEpisode, to new: VideoEpisode) {
+        for index in entries.indices {
+            for record in entries[index].origins.indices where
+                entries[index].origins[record].url == url && entries[index].origins[record].sourceKey == old.key {
+                entries[index].origins[record].video?.episode = new
+            }
+        }
+        guard old.key != new.key else { return }
+        let oldStillUsed = entries.contains { $0.origins.contains { $0.sourceKey == old.key } }
+        let newHasFolder = sourceFolders?.contains { $0.sources.contains(new.key) } == true
+        if let folders = sourceFolders {
+            sourceFolders = folders.map { folder in
+                var folder = folder
+                if folder.sources.contains(old.key) {
+                    if !oldStillUsed { folder.sources.remove(old.key) }
+                    if !newHasFolder { folder.sources.insert(new.key) }
+                }
+                return folder
+            }
+        }
+        if !oldStillUsed { sourceNames?.removeValue(forKey: old.key) }
+    }
 
     mutating func reviewWords(in id: UUID, keys: Set<String>, decision: WordReviewDecision) throws {
         guard let index = entries.firstIndex(where: { $0.id == id }),
@@ -226,6 +383,8 @@ struct WordbookData: Codable {
             origin.id = UUID()
             origin.date = Date()
             origin.sentence = sentence.text
+            origin.video?.studyID = nil
+            origin.video?.lineIndex = nil
             var word = WordEntry(text: row.text, detected: sentence.actualLanguage, input: sentence.input,
                                  output: sentence.output, origins: [origin])
             word.analysis = Analysis(kind: .word, meaning: row.explanation, reading: nil,
@@ -376,19 +535,9 @@ struct Wordbook {
         return result
     }
 
-    mutating func capture(_ text: String, origin: CaptureOrigin) throws -> WordEntry {
-        let prefs = data.preferences
-        let language = prefs.input.resolved(for: text)
-        return try change { book in
-            if let index = book.entries.firstIndex(where: { $0.matches(text: text, language: language) }) {
-                book.entries[index].origins.append(origin)
-                return book.entries[index]
-            }
-            let entry = WordEntry(text: text, detected: language, input: prefs.input,
-                                  output: prefs.output, origins: [origin])
-            book.entries.append(entry)
-            return entry
-        }
+    mutating func capture(_ text: String, origin: CaptureOrigin, input: InputLanguage? = nil) throws -> WordEntry {
+        let input = input ?? data.preferences.input
+        return try change { $0.capture(text, origin: origin, input: input) }
     }
 }
 

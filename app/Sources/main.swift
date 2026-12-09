@@ -248,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     private var popupExpiry: DispatchWorkItem?
     private var pendingPopup: DispatchWorkItem?
     private var pendingSubtitle: SubtitleConfirmation?
+    private var videoImport: Task<Void, Never>?
+    private var videoImportID: UUID?
 
     private struct LookupPresentation {
         let token: UUID
@@ -436,8 +438,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     }
 
     private func utterance(for entry: WordEntry) -> AVSpeechUtterance {
-        let phrase = AVSpeechUtterance(string: entry.text)
-        let language = entry.actualLanguage
+        utterance(for: entry.text, language: entry.actualLanguage)
+    }
+
+    private func utterance(for text: String, language: InputLanguage) -> AVSpeechUtterance {
+        let phrase = AVSpeechUtterance(string: text)
         // AppKit exposes the user's selected System Voice, including its exact quality variant.
         let systemVoice = AVSpeechSynthesisVoice(identifier: NSSpeechSynthesizer.defaultVoice.rawValue)
         if let systemVoice,
@@ -452,6 +457,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
     private func sendPlaybackState() {
         guard let playback else { return }
         wordbookView.send("playback", ["token": playback.token, "index": playback.index, "paused": playback.paused])
+    }
+
+    private func beginPlayback(_ phrases: [AVSpeechUtterance], token: String, index: Int) {
+        guard phrases.indices.contains(index) else {
+            wordbookView.send("playback", ["token": token, "ended": true])
+            return
+        }
+        stopPlayback()
+        playback = Playback(token: token, phrases: phrases,
+                            interval: book.data.preferences.secondsBetweenEntries, index: index)
+        sendPlaybackState()
+        synthesizer.speak(phrases[index])
     }
 
     private func stopPlayback() {
@@ -873,8 +890,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             var container = encoder.singleValueContainer()
             try container.encode(formatter.format(date))
         }
-        guard let encoded = try? encoder.encode(book.data),
+        var state = book.data
+        state.videoStudies = nil
+        guard let encoded = try? encoder.encode(state),
               var payload = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any] else { return }
+        payload["videoHistory"] = (book.data.videoStudies ?? []).map { study in
+            ["id": study.id.uuidString, "title": study.displayTitle,
+             "source": study.transcript.source, "count": study.transcript.lines.count] as [String: Any]
+        }
         var sourceInfo: [String: [String: String]] = [:]
         for entry in book.data.entries {
             for origin in entry.origins {
@@ -907,12 +930,225 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
 
     private func notify(_ message: String) { wordbookView.send("notice", message) }
 
+    private func startVideoImport(_ payload: [String: Any]) {
+        guard let raw = payload["url"] as? String, let url = VideoImporter.webURL(raw) else {
+            wordbookView.send("videoError", "请输入有效的 HTTP 或 HTTPS 视频网址。")
+            return
+        }
+        guard videoImport == nil else { return }
+        let input = (payload["input"] as? String).flatMap(InputLanguage.init(rawValue:)) ?? .automatic
+        let cached = book.data.videoStudies?.first { $0.url == url && $0.input == input }
+        if let cached, cached.transcript.source != "本机转录" ||
+            cached.transcript.speechRevision == VideoImporter.speechRevision {
+            showVideo(cached, view: "import", cached: true)
+            return
+        }
+        let seriesHint = String((payload["series"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let episodeHint = String((payload["episode"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        let id = UUID()
+        videoImportID = id
+        wordbookView.send("videoWork", "正在提取对白…")
+        videoImport = Task { @MainActor in
+            defer {
+                if videoImportID == id {
+                    videoImportID = nil
+                    videoImport = nil
+                    wordbookView.send("videoWork", "")
+                }
+            }
+            do {
+                let transcript = try await VideoImporter.importVideo(url, input: input, seriesHint: seriesHint,
+                                                                    episodeHint: episodeHint) { [weak self] message in
+                    guard self?.videoImportID == id else { return }
+                    self?.wordbookView.send("videoWork", message)
+                }
+                try Task.checkCancellation()
+                let known = book.data.entries.lazy.flatMap(\.origins)
+                    .first { $0.url == url && $0.video != nil }?.video?.episode
+                let name = transcript.series.isEmpty ? transcript.title : transcript.series
+                let episode = cached?.episode ?? known ?? VideoEpisode(
+                    series: String((seriesHint.isEmpty ? name : seriesHint).prefix(100)),
+                    episode: String((episodeHint.isEmpty ? transcript.episode : episodeHint).prefix(24)))
+                let updated: VideoStudy
+                do {
+                    let previous = cached.flatMap { cached in book.data.videoStudies?.first { $0.id == cached.id } }
+                    if cached != nil, previous == nil {
+                        wordbookView.send("videoError", "这条提取历史已删除。")
+                        return
+                    }
+                    let study = VideoStudy(id: previous?.id ?? UUID(), url: url, input: input, transcript: transcript,
+                                           episode: previous?.episode ?? episode, historyTitle: previous?.historyTitle)
+                    updated = try book.change {
+                        $0.recordVideoStudy(study, replacing: previous)
+                        return $0.videoStudies?.first { $0.id == study.id } ?? study
+                    }
+                } catch {
+                    wordbookView.send("videoError", "对白已提取，但词本不可写。请检查后重试。")
+                    return
+                }
+                sendState()
+                showVideo(updated, view: "import")
+                if cached != nil { showVideo(updated, view: "history") }
+            } catch {
+                let message = Task.isCancelled ? "已取消提取。" : (error as? VideoImportError)?.localizedDescription
+                    ?? "无法提取对白，请检查视频网址后重试。"
+                wordbookView.send("videoError", message)
+            }
+        }
+    }
+
+    private func showVideo(_ study: VideoStudy, view: String, cached: Bool = false) {
+        guard let data = try? JSONEncoder().encode(study.transcript),
+              var payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        payload["id"] = study.id.uuidString
+        payload["view"] = view
+        payload["series"] = study.episode.series
+        payload["episode"] = study.episode.episode
+        payload["website"] = study.url.host ?? ""
+        payload["displayTitle"] = study.displayTitle
+        payload["cached"] = cached
+        payload["saved"] = Dictionary(uniqueKeysWithValues: book.data.savedLines(in: study).map {
+            (String($0.key), $0.value.uuidString)
+        })
+        payload["ignored"] = study.ignored.sorted()
+        wordbookView.send("videoLoaded", payload)
+    }
+
+    private func updateVideo(_ payload: [String: Any], action: String) {
+        let id = (payload["id"] as? String).flatMap(UUID.init(uuidString:))
+        let line = payload["index"] as? Int
+        let view = payload["view"] as? String == "history" ? "history" : "import"
+        var response: [String: Any] = ["view": view]
+        if let id { response["id"] = id.uuidString }
+        if let line { response["index"] = line }
+        func fail(_ message: String) {
+            response["error"] = message
+            wordbookView.send("videoRow", response)
+        }
+        guard let index = book.data.videoStudies?.firstIndex(where: { $0.id == id }),
+              let study = book.data.videoStudies?[index] else {
+            fail("这次提取已不可用。")
+            return
+        }
+        if action != "videoSource" {
+            guard let line, study.transcript.lines.indices.contains(line) else {
+                fail("找不到这句对白。")
+                return
+            }
+            if let existing = book.data.savedLines(in: study)[line] {
+                response["entry"] = existing.uuidString
+                wordbookView.send("videoRow", response)
+                return
+            }
+            if study.ignored.contains(line) {
+                response["ignored"] = true
+                wordbookView.send("videoRow", response)
+                return
+            }
+        }
+        let name = (payload["series"] as? String ?? study.episode.series).trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = (payload["episode"] as? String ?? study.episode.episode).trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = String(study.transcript.title.prefix(100))
+        let episode = view == "history" ? study.episode : VideoEpisode(
+            series: (name.isEmpty ? fallback : name).precomposedStringWithCanonicalMapping,
+            episode: number.precomposedStringWithCanonicalMapping)
+        guard episode.series.count <= 100, number.count <= 24 else {
+            fail("剧集名最多 100 字，集数最多 24 字。")
+            return
+        }
+        do {
+            let entry: WordEntry? = try book.change { book in
+                if action == "videoIgnore", let line {
+                    book.videoStudies?[index].ignored.insert(line)
+                    return nil
+                }
+                if study.episode != episode {
+                    book.renameVideo(at: study.url, from: study.episode, to: episode)
+                    for index in book.videoStudies?.indices ?? 0..<0 where
+                        book.videoStudies?[index].url == study.url && book.videoStudies?[index].episode == study.episode {
+                        book.videoStudies?[index].episode = episode
+                    }
+                }
+                guard let line else { return nil }
+                let item = study.transcript.lines[line]
+                let origin = CaptureOrigin(title: study.transcript.title, url: study.url, sentence: item.text,
+                                           video: VideoOrigin(episode: episode, seconds: item.seconds, speaker: item.speaker,
+                                                              studyID: study.id, lineIndex: line))
+                return book.capture(item.text, origin: origin, input: study.transcript.input)
+            }
+            if action == "videoIgnore" { response["ignored"] = true }
+            else {
+                response["source"] = episode.name
+            }
+            if let entry { response["entry"] = entry.id.uuidString }
+            wordbookView.send("videoRow", response)
+            if action != "videoIgnore" {
+                sendState()
+            }
+            if let entry, entry.reusableMeaning == nil, keyConfigured == true { generate(entry.id) }
+        } catch {
+            fail("词本不可写，请检查后重试。")
+        }
+    }
+
     private func receive(_ command: String, _ payload: [String: Any]) {
         let id = (payload["id"] as? String).flatMap(UUID.init(uuidString:))
         let originID = (payload["origin"] as? String).flatMap(UUID.init(uuidString:))
         let folderID = (payload["folder"] as? String).flatMap(UUID.init(uuidString:))
         switch command {
         case "ready": sendState()
+        case "videoImport": startVideoImport(payload)
+        case "videoCancel": videoImport?.cancel()
+        case "videoShow":
+            if let study = book.data.videoStudies?.first(where: { $0.id == id }) { showVideo(study, view: "history") }
+        case "videoDelete":
+            guard let id, book.data.videoStudies?.contains(where: { $0.id == id }) == true else { return }
+            do {
+                try book.change { $0.removeVideoStudy(id) }
+                wordbookView.send("videoDeleted", id.uuidString)
+                sendState()
+                wordbookView.send("saved", "videoDelete")
+            } catch { notify("无法删除提取历史，请检查词本后重试。") }
+        case "videoRename":
+            guard let id, let raw = payload["name"] as? String,
+                  let index = book.data.videoStudies?.firstIndex(where: { $0.id == id }) else {
+                notify("找不到这条提取历史。")
+                return
+            }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name.count <= 160 else { notify("视频标题最多 160 字。"); return }
+            do {
+                try book.change {
+                    guard let study = $0.videoStudies?[index] else { return }
+                    let defaultTitle = study.episode.displayTitle(fallback: study.transcript.title)
+                    $0.videoStudies?[index].historyTitle = name.isEmpty || name == defaultTitle ? nil : name
+                }
+                sendState()
+                wordbookView.send("saved", "videoRename")
+            } catch { notify("无法重命名视频，请检查词本后重试。") }
+        case "videoOpenSource":
+            if let study = book.data.videoStudies?.first(where: { $0.id == id }),
+               let url = VideoImporter.webURL(study.url.absoluteString) { NSWorkspace.shared.open(url) }
+        case "videoSource", "videoSave", "videoIgnore": updateVideo(payload, action: command)
+        case "videoOpenEntry": if let id, book.data.entries.contains(where: { $0.id == id }) { showBook(entry: id.uuidString) }
+        case "videoSpeak":
+            guard !needsOnboarding, wordbookWindow.isKeyWindow,
+                  let study = book.data.videoStudies?.first(where: { $0.id == id }),
+                  let index = payload["index"] as? Int, study.transcript.lines.indices.contains(index) else { return }
+            let text = study.transcript.lines[index].text
+            stopPlayback()
+            synthesizer.speak(utterance(for: text, language: study.transcript.input.resolved(for: text)))
+        case "videoPlay":
+            guard let token = payload["token"] as? String else { return }
+            guard !needsOnboarding, wordbookWindow.isKeyWindow,
+                  let study = book.data.videoStudies?.first(where: { $0.id == id }) else {
+                wordbookView.send("playback", ["token": token, "ended": true])
+                return
+            }
+            let phrases = study.transcript.lines.map {
+                utterance(for: $0.text, language: study.transcript.input.resolved(for: $0.text))
+            }
+            beginPlayback(phrases, token: token, index: 0)
         case "permission": requestAccessibility()
         case "onboardingPermission": if needsOnboarding { openAccessibilitySettings() }
         case "onboardingScreenRecording": if needsOnboarding { openScreenRecordingSettings() }
@@ -949,15 +1185,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             let entries = Dictionary(book.data.entries.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
             let phrases = ids.compactMap { entries[$0] }.map(utterance(for:))
             let index = payload["index"] as? Int ?? 0
-            stopPlayback()
             guard phrases.indices.contains(index), phrases.count == ids.count else {
+                stopPlayback()
                 wordbookView.send("playback", ["token": token, "ended": true])
                 return
             }
-            playback = Playback(token: token, phrases: phrases,
-                                interval: book.data.preferences.secondsBetweenEntries, index: index)
-            sendPlaybackState()
-            synthesizer.speak(phrases[index])
+            beginPlayback(phrases, token: token, index: index)
         case "togglePlayback":
             guard let current = playback, current.token == payload["token"] as? String else { return }
             playback?.paused.toggle()

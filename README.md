@@ -4,7 +4,7 @@ CaptureWord looks up and saves English, Japanese, and Chinese text. The Mac app 
 
 ## Install on Mac
 
-[Download CaptureWord Mac 1.1.12](https://github.com/pangbooo/capture-word/releases/tag/v1.1.12) for Apple silicon on macOS 13 or later. Open the DMG and drag CaptureWord to Applications, or unzip the ZIP and move the app to Applications. The Mac packages use ad hoc signing.
+[Download CaptureWord Mac 1.1.19](https://github.com/pangbooo/capture-word/releases/tag/v1.1.19) for Apple silicon on macOS 13 or later. Open the DMG and drag CaptureWord to Applications, or unzip the ZIP and move the app to Applications. The Mac packages use ad hoc signing.
 
 ## Use on Mac
 
@@ -25,6 +25,16 @@ In the sidebar, use **按出处** to rename or group websites and apps. Drag an 
 ### Listen to saved entries
 
 Select **播放列表** from All Entries, a month or day, a source, or a folder. Playback follows the current filters and order. Press Space to pause or resume, and double-click a numbered row or focus it and press Return to start there. When the macOS System Voice matches an entry's language, CaptureWord uses that voice. Other entries use a voice for their own language.
+
+### Video mode
+
+Paste a video URL in **视频模式** and choose **提取对白**. CaptureWord tries the video's subtitle tracks first, then looks up the episode and dialogue language through TVmaze and The Subtitle DB. When those sources yield no usable subtitles, it tries on-device macOS speech recognition. You can supply the series name and episode if the link omits them, for example `S02E03`. Online lookup sends the series title, episode identifiers, and requested language to the lookup services.
+
+Each dialogue line has **保存** and **忽略** actions. Saved lines appear under **按出处** as `剧集名_集数`. Use the existing sentence analysis in the wordbook to save individual words. Speaker labels come from the captions when available. Timings from online subtitles can differ across cuts.
+
+Open **词本 → 视频词条** for previous extractions. Both video views support double-clicking to read a sentence and **播放剧集** to read the full transcript. Press Space during episode playback to pause or resume.
+
+CaptureWord bundles `yt-dlp` and its runtimes to read subtitle tracks from supported video websites, including YouTube. Online subtitle catalog lookup works from the series name and episode. Bundled `ffmpeg` and `ffprobe` read embedded subtitle tracks and prepare audio for transcription. Audio transcription requires macOS Speech Recognition permission and on-device support for the selected language. A burned-in subtitle can be read with the existing **Option + E** capture.
 
 The app stores the wordbook at `~/Library/Application Support/CaptureWord/wordbook.json`. Saved keys use the system Keychain. Existing settings in `~/.japanese-capture/config.json` can supply an initial shortcut, Key, and model. The app creates an empty wordbook on first use.
 
@@ -48,7 +58,7 @@ bash app/build.sh
 bash app/package.sh
 ```
 
-The binary and bundled interface are built into `dist/CaptureWord.app`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture. The local build is ad hoc signed.
+The binary and bundled interface are built into `dist/CaptureWord.app`. The first build downloads the pinned video components into `app/.build/video-tools`. The build uses the Mac's current architecture by default. Set `CAPTUREWORD_ARCH` to build for another architecture that your Mac can run. The local build is ad hoc signed.
 
 See the [product requirements](docs/REQUIREMENTS.md), [Mac interface design](docs/MAC_DESIGN.md), [Mac 1.1.12 test report](docs/CaptureWord_Mac_1.1.12_Test_Report.md), and [project guidance](AGENTS.md).
 
