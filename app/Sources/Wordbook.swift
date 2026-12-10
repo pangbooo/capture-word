@@ -137,7 +137,12 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
 
 struct Analysis: Codable, Equatable {
     enum Kind: String, Codable { case word, phrase, sentence }
-    struct Part: Codable, Equatable { let text: String; let explanation: String }
+    struct Part: Codable, Equatable {
+        let text: String
+        let explanation: String
+        var kind: String?
+        var sourceText: String?
+    }
     struct Example: Codable, Equatable { let text: String; let translation: String }
     let kind: Kind
     let meaning: String
@@ -219,24 +224,63 @@ struct WordEntry: Codable, Identifiable, Equatable {
         let text: String
         let explanation: String
         let decision: WordReviewDecision?
+        let kind: Analysis.Kind
+    }
+
+    private static let aboutToPattern = #"(?i)(?:['’](?:s|re|m)|\b(?:am|is|are|was|were|be|been))\s+about\s+to\b"#
+
+    private func containsReviewText(_ candidate: String, in source: String) -> Bool {
+        let candidate = candidate.replacingOccurrences(of: "’", with: "'")
+        let source = normalizedCapture(source).replacingOccurrences(of: "’", with: "'")
+        if actualLanguage == .en, candidate.compare("be about to", options: .caseInsensitive) == .orderedSame {
+            return source.range(of: Self.aboutToPattern, options: .regularExpression) != nil
+        }
+        let escaped = NSRegularExpression.escapedPattern(for: candidate)
+        let pattern = actualLanguage == .en ? "(?<![\\p{L}\\p{N}])\(escaped)(?![\\p{L}\\p{N}])" : escaped
+        return source.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func expressionsFromBreakdown(_ parts: [Analysis.Part]) -> [Analysis.Part] {
+        let quoted = #"[“「『"][^”」』"\n]+[”」』"]"#
+        let english = #"(?<![A-Za-z'’\-])[A-Za-z]+(?:['’\-][A-Za-z]+)*(?: +[A-Za-z]+(?:['’\-][A-Za-z]+)*)+"#
+        let pattern = actualLanguage == .en ? "\(quoted)|\(english)" : quoted
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return parts.flatMap { part -> [Analysis.Part] in
+            let range = NSRange(part.explanation.startIndex..., in: part.explanation)
+            var candidates = expression.matches(in: part.explanation, range: range).compactMap { match -> Analysis.Part? in
+                guard let range = Range(match.range, in: part.explanation) else { return nil }
+                let text = String(part.explanation[range]).trimmingCharacters(in: CharacterSet(charactersIn: "“”「」『』\""))
+                guard (actualLanguage != .en || text.contains(" ")), containsReviewText(text, in: part.text) else { return nil }
+                return Analysis.Part(text: text, explanation: part.explanation, kind: "phrase")
+            }
+            if actualLanguage == .en, containsReviewText("be about to", in: part.text),
+               part.explanation.range(of: #"\babout\s+to\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                candidates.append(Analysis.Part(text: "be about to", explanation: part.explanation, kind: "phrase"))
+            }
+            return candidates
+        }
     }
 
     func reviewRows(existing: Set<String>) -> [ReviewRow] {
-        guard !needsRegeneration, analysis?.kind == .sentence,
-              let candidates = analysis?.reviewWords else { return [] }
+        guard !needsRegeneration, let analysis, analysis.kind == .sentence else { return [] }
+        let candidates = (analysis.reviewWords ?? []) + expressionsFromBreakdown(analysis.breakdown ?? [])
+        let sentenceKey = reviewKey
         var seen = Set<String>()
-        return candidates.prefix(12).compactMap { candidate in
+        return candidates.compactMap { candidate -> ReviewRow? in
             let text = normalizedCapture(candidate.text)
             let explanation = candidate.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.count <= 60, !explanation.isEmpty, explanation.count <= 240 else { return nil }
-            let escaped = NSRegularExpression.escapedPattern(for: text)
-            let pattern = actualLanguage == .en ? "(?<![\\p{L}\\p{N}])\(escaped)(?![\\p{L}\\p{N}])" : escaped
-            let key = Self.reviewKey(text, language: actualLanguage)
-            let decision = wordReview?[key]
-            guard key != reviewKey, decision != nil || !existing.contains(key),
-                  self.text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil,
+            let key = Self.reviewKey(text, language: self.actualLanguage)
+            let decision = self.wordReview?[key]
+            let evidence = candidate.sourceText.map(normalizedCapture) ?? ""
+            let hasPatternEvidence = ["phrase", "pattern"].contains(candidate.kind ?? "") &&
+                evidence.count >= 2 && (self.actualLanguage != .en || evidence.contains(" ")) &&
+                self.containsReviewText(evidence, in: self.text)
+            guard key != sentenceKey, decision != nil || !existing.contains(key),
+                  self.containsReviewText(text, in: self.text) || hasPatternEvidence,
                   seen.insert(key).inserted else { return nil }
-            return ReviewRow(key: key, text: text, explanation: explanation, decision: decision)
+            let kind: Analysis.Kind = ["phrase", "pattern"].contains(candidate.kind ?? "") || text.contains(" ") ? .phrase : .word
+            return ReviewRow(key: key, text: text, explanation: explanation, decision: decision, kind: kind)
         }
     }
 }
@@ -387,7 +431,7 @@ struct WordbookData: Codable {
             origin.video?.lineIndex = nil
             var word = WordEntry(text: row.text, detected: sentence.actualLanguage, input: sentence.input,
                                  output: sentence.output, origins: [origin])
-            word.analysis = Analysis(kind: .word, meaning: row.explanation, reading: nil,
+            word.analysis = Analysis(kind: row.kind, meaning: row.explanation, reading: nil,
                                      usage: nil, breakdown: nil, examples: nil)
             word.analysisContext = word.currentContext
             entries.append(word)
@@ -676,13 +720,23 @@ struct DeepSeekClient {
         meaningful chunks from the original, each with text and explanation. For words or phrases, use an empty breakdown
         and provide 1–2 examples with text (in the source language) and translation (in the output language).
         Keep examples empty for sentences. Write meaning, explanation and usage in the requested output language.
-        For sentences, reviewWords is an array of up to 8 distinct useful vocabulary words copied verbatim from
-        the text, excluding function words and inferring useful difficulty from context. Each has text and
-        explanation containing a short standalone gloss for that word in the sentence. Otherwise omit reviewWords.
+        For sentences, list every worthwhile candidate in reviewWords. First scan the entire sentence for
+        individual words learners are likely to find difficult, such as uncommon vocabulary, technical terms,
+        or familiar words used in an unusual sense. Add each useful word as its own item with the spelling
+        used in the sentence and an explanation of its meaning here, even if breakdown does not discuss it
+        separately. Then add useful multiword expressions and reusable grammar patterns from the sentence.
+        Keep both items when a difficult word appears inside a useful expression. For example, in
+        "We need to diagnose the malfunction before it spreads", list "malfunction" on its own even if you
+        also list "diagnose the malfunction". Include expressions such as "do its stuff" and patterns such as
+        "be about to" when the sentence uses a contracted or inflected form of it. For a reusable pattern whose
+        text differs from the sentence, include sourceText with an exact original excerpt demonstrating it.
+        Use kind "word" for individual words and "phrase" for expressions and patterns. Each object has text,
+        kind, and a short contextual explanation.
+        Exclude duplicates, function words by themselves, and whole sentences. Otherwise omit reviewWords.
         """
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": model, "response_format": ["type": "json_object"],
-            "thinking": ["type": "disabled"], "max_tokens": 2000, "stream": onMeaning != nil,
+            "thinking": ["type": "disabled"], "max_tokens": 4096, "stream": onMeaning != nil,
             "messages": [
                 ["role": "system", "content": prompt],
                 ["role": "user", "content": String(decoding: inputJSON, as: UTF8.self)]

@@ -331,23 +331,23 @@ function renderDetail(entry) {
 
 function renderWordReview(entry, working, regenerate) {
     if (entry.analysis?.kind !== "sentence" || entry.needsRegeneration) return "";
-    if (!entry.analysis.reviewWords) return `<section class="word-review">
-        <h2>选择要单独保存的生词</h2>
-        <p class="meta">重新生成释义可为这条旧收藏提取生词。</p>${regenerate}</section>`;
     const rows = state.reviews?.[entry.id] ?? [];
+    if (!rows.length && !entry.analysis.reviewWords) return `<section class="word-review">
+        <h2>选择要单独保存的生词、短语和句型</h2>
+        <p class="meta">重新生成释义可提取生词、短语和句型。</p>${regenerate}</section>`;
     const pending = rows.filter(row => !row.decision);
     const keys = new Set(pending.map(row => row.key));
     for (const key of checkedWords) if (!keys.has(key)) checkedWords.delete(key);
     const disabled = reviewing === entry.id ? "disabled" : "";
     return `<section class="word-review">
         <header class="review-head">
-            <h2><label><input type="checkbox" data-review-all aria-label="全选待处理生词"
-                ${pending.length ? disabled : "disabled"}><span class="marker">选择要单独保存的生词</span></label></h2>
+            <h2><label><input type="checkbox" data-review-all aria-label="全选待处理的生词、短语和句型"
+                ${pending.length ? disabled : "disabled"}><span class="marker">选择要单独保存的生词、短语和句型</span></label></h2>
             <div class="review-actions"><span class="meta" data-review-count aria-live="polite"></span>
                 ${button("saveWords", "保存", "data-review-bulk disabled", "primary")}
                 ${button("skipWords", "略过", "data-review-bulk disabled")}</div>
         </header>
-        <p class="meta" data-review-feedback tabindex="-1">${working ? "正在生成新的释义…" : "已收藏的单词自动隐藏。"}</p>
+        <p class="meta" data-review-feedback tabindex="-1">${working ? "正在生成新的释义…" : "已收藏的条目自动隐藏。"}</p>
         <ul class="review-list">${rows.map(row => {
             const key = esc(row.key);
             return `<li>
@@ -368,7 +368,7 @@ function updateReviewControls() {
     if (!all) return;
     const fields = [...detail.querySelectorAll("[data-review-word]")];
     all.checked = fields.length > 0 && fields.every(field => field.checked);
-    detail.querySelector("[data-review-count]").textContent = !fields.length ? "没有待处理的新词" :
+    detail.querySelector("[data-review-count]").textContent = !fields.length ? "没有待处理的条目" :
         (checkedWords.size ? `已选 ${checkedWords.size} 个` : "");
     for (const button of detail.querySelectorAll("[data-review-bulk]")) {
         button.disabled = !checkedWords.size || reviewing === selected;

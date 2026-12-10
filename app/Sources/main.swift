@@ -1165,7 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             } else { notify("剪贴板中没有可粘贴的文本。") }
         case "generate": if let id { generate(id) }
         case "reviewWords":
-            guard let id, let keys = payload["keys"] as? [String], !keys.isEmpty, keys.count <= 12,
+            guard let id, let keys = payload["keys"] as? [String], !keys.isEmpty,
                   let decision = WordReviewDecision(rawValue: payload["decision"] as? String ?? "") else { return }
             do {
                 try book.change { try $0.reviewWords(in: id, keys: Set(keys), decision: decision) }
