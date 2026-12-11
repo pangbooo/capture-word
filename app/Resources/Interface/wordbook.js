@@ -36,6 +36,7 @@ let state = {
 };
 let filter = { type: "all", value: "" };
 let selected;
+let selectedOrigin;
 let presented;
 let expandedOriginRecords = false;
 let activeEditor;
@@ -47,7 +48,8 @@ let finishingOnboarding = false;
 const openMonths = new Set();
 const closedSourceFolders = new Set();
 let sourceDrag;
-let dropRow;
+let sourceDrop;
+let focusMovedSource;
 const checkedWords = new Set();
 let reviewing;
 let visibleIds = [];
@@ -71,6 +73,7 @@ function button(action, title, properties = "", style = "") {
 function filterButton(type, value, label, extra = "", leading = "") {
     const active = filter.type === type && filter.value === value;
     return `<button type="button" class="nav-button ${extra}" data-action="filter"
+        ${type === "source" ? 'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"' : ""}
         data-type="${type}" data-value="${esc(value)}" aria-current="${active}">
         ${leading}<span>${esc(label)}</span></button>`;
 }
@@ -101,7 +104,9 @@ function folderRow(folder, section) {
 
 function sourceTree(sources) {
     const folders = sourceFolders();
-    const sorted = [...sources].sort(([, a], [, b]) => a.localeCompare(b, "zh-CN"));
+    const ranks = new Map((state.sourceOrder ?? []).map((key, index) => [key, index]));
+    const sorted = [...sources].sort(([a, nameA], [b, nameB]) =>
+        (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity) || nameA.localeCompare(nameB, "zh-CN") || a.localeCompare(b));
     const rows = folders.map(folder => `${folderRow(folder, "sources")}
         ${closedSourceFolders.has(folder.id) ? "" : `<div class="source-children">${sorted
             .filter(([key]) => folderContains(folder, key)).map(([key, name]) => sourceRow(key, name)).join("")}</div>`}`);
@@ -110,18 +115,26 @@ function sourceTree(sources) {
     return rows.join("") || '<p class="meta">还没有出处</p>';
 }
 
+function availableSources() {
+    const sources = new Map();
+    for (const entry of state.entries) {
+        for (const record of entry.origins) {
+            const key = sourceKey(record);
+            if (key) sources.set(key, source(record));
+        }
+    }
+    return sources;
+}
+
 function renderSidebar() {
     if (sourceDrag?.active) return;
     const scroll = sidebar.scrollTop;
     const dates = new Map();
-    const sources = new Map();
     for (const entry of state.entries) {
         for (const record of entry.origins) {
             const month = monthKey(record.date);
             if (!dates.has(month)) dates.set(month, new Map());
             dates.get(month).set(dateKey(record.date), dateText(record.date));
-            const key = sourceKey(record);
-            if (key) sources.set(key, source(record));
         }
     }
     const months = [...dates.keys()].sort().reverse();
@@ -141,7 +154,7 @@ function renderSidebar() {
         </section>
         <section><div class="section-heading source-root" data-drop-folder="" title="将出处拖到这里，移回顶层"><h3>按出处</h3>
             ${button("newFolder", "+ 新建文件夹", 'data-section="sources"', "dashed")}</div>
-            ${sourceTree(sources)}
+            ${sourceTree(availableSources())}
         </section>
         <section><div class="section-heading"><h3>我的文件夹</h3>
             ${button("newFolder", "+ 新建文件夹", 'data-section="personal"', "dashed")}</div>
@@ -166,6 +179,30 @@ function recordsInFilter(entry) {
     }
 }
 
+function collectionContext(entry) {
+    const record = entry.origins.find(origin => origin.id === selectedOrigin) ??
+        (["source", "sourceFolder"].includes(filter.type) ? recordsInFilter(entry)[0] : undefined);
+    return record ? { origin: record.id } : {};
+}
+
+window.captureWordSelection = () => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    const selector = ".video-dialogue, [data-capture-text]";
+    const context = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(selector);
+    const from = context(range.startContainer);
+    if (!from || from !== context(range.endContainer)) return null;
+    const text = selection.toString();
+    const video = from.closest("[data-study][data-index]");
+    if (video) return { text, id: video.dataset.study, line: Number(video.dataset.index) };
+    const { id, origin, part, example } = from.dataset;
+    const result = { text, id, origin: origin ?? "" };
+    if (part !== undefined) result.part = Number(part);
+    if (example !== undefined) result.example = Number(example);
+    return result;
+};
+
 function renderEntries() {
     const history = filter.type === "video";
     element("book").classList.toggle("show-video-history", history);
@@ -185,7 +222,10 @@ function renderEntries() {
         ].some(value => value?.toLocaleLowerCase().includes(query))))
         .sort((a, b) => byDate(a.records[0], b.records[0]));
     visibleIds = visible.map(({ entry }) => entry.id);
-    if (!visible.some(({ entry }) => entry.id === selected)) selected = visible[0]?.entry.id;
+    if (!visible.some(({ entry }) => entry.id === selected)) {
+        selected = visible[0]?.entry.id;
+        selectedOrigin = undefined;
+    }
     const title = element("list-title");
     const activeFolder = filter.type === "folder" ? state.folders.find(folder => folder.id === filter.value) :
         (filter.type === "sourceFolder" ? sourceFolders().find(folder => folder.id === filter.value) : undefined);
@@ -224,7 +264,8 @@ function renderEntries() {
         const first = records[0];
         const summary = names.size > 1 ? `${source(first)} 等 ${names.size} 个出处` : source(first);
         return `<button type="button" data-action="select" data-id="${esc(entry.id)}" class="entry"
-            ${filter.type === "folder" ? 'aria-haspopup="true" aria-expanded="false"' : ""} aria-current="${entry.id === selected}">
+            ${filter.type === "source" ? `data-move-from="${esc(filter.value)}"` : ""}
+            ${["folder", "source"].includes(filter.type) ? 'aria-haspopup="true" aria-expanded="false"' : ""} aria-current="${entry.id === selected}">
             <span class="entry-title"${langAttr(entry)}><span>${esc(entry.text)}</span></span>
             <span class="entry-gloss">${esc(entry.analysis?.meaning ?? (state.working.includes(entry.id) ? "正在查词…" : "未生成释义"))}</span>
             <span class="meta">${esc(summary)} · ${esc(dateText(first.date))}</span>
@@ -258,6 +299,7 @@ function renderRecord(entry, record) {
         `<span class="source-label">${esc(source(record))}</span>`;
     return `<article class="original"><header class="original-head">${attribution}
         <span class="meta">${esc(dateText(record.date))}</span>
+        ${record.isAIExample ? '<span class="meta">AI 例句</span>' : ""}
         ${record.sentence ? "" : `<button type="button" class="text-button" data-action="context" ${id}>补原句</button>`}
         <details><summary class="outline dashed" aria-label="收藏记录操作">更多…</summary><div class="menu">
             <button type="button" data-action="context" ${id}>${record.sentence ? "编辑原句" : "补原句"}</button>
@@ -265,7 +307,7 @@ function renderRecord(entry, record) {
         </div></details></header>
         ${record.title && record.title !== source(record) && record.title !== record.app ?
             `<p class="meta window-title">${esc(record.title)}</p>` : ""}
-        ${record.sentence ? `<p${langAttr(entry)}>${markedText(record.sentence, entry.text)}</p>` : ""}
+        ${record.sentence ? `<p data-capture-text ${id}${langAttr(entry)}>${markedText(record.sentence, entry.text)}</p>` : ""}
         </article>`;
 }
 
@@ -287,11 +329,15 @@ function renderDetail(entry) {
     const id = `data-id="${esc(entry.id)}"`;
     const working = state.working.includes(entry.id);
     const analysis = entry.analysis;
+    const context = collectionContext(entry);
+    const captureText = `data-capture-text ${id} data-origin="${esc(context.origin ?? "")}"`;
     const records = origins(entry);
+    const preferred = records.findIndex(record => record.id === context.origin);
+    if (preferred > 0) records.unshift(records.splice(preferred, 1)[0]);
     const regenerate = button("generate", working ? "正在生成…" : "生成释义", `${id} ${working ? "disabled" : ""}`, "primary");
     detail.innerHTML = `
         <header class="detail-head">
-            <h1><span class="marker"${langAttr(entry)}>${esc(entry.text)}</span>
+            <h1><span class="marker" ${captureText}${langAttr(entry)}>${esc(entry.text)}</span>
                 <button type="button" class="text-button" aria-label="播放读音" data-action="speak" ${id}>${icon("speaker")}</button>
             </h1>
             <div class="detail-actions">
@@ -315,16 +361,16 @@ function renderDetail(entry) {
             <p>${state.hasKey ? "已保存原文和出处。" : "已保存原文，可在设置中填写 API Key。"}</p>
             ${regenerate}</section>`}
         ${analysis?.breakdown?.length ? `<section><h2 class="underlined">AI 句子分析</h2>
-            <ul class="breakdown">${analysis.breakdown.map(part =>
-                `<li><span><span class="marker"${langAttr(entry)}>${esc(part.text)}</span></span><span>${esc(part.explanation)}</span></li>`).join("")}</ul></section>` : ""}
+            <ul class="breakdown">${analysis.breakdown.map((part, index) =>
+                `<li><span><span class="marker" ${captureText} data-part="${index}"${langAttr(entry)}>${esc(part.text)}</span></span><span>${esc(part.explanation)}</span></li>`).join("")}</ul></section>` : ""}
         ${analysis?.kind === "sentence" && analysis.usage ? `<section><h2>整体用法</h2><p>${esc(analysis.usage)}</p></section>` : ""}
         ${renderWordReview(entry, working, regenerate)}
         <section><h2>收藏记录（${records.length}）</h2>
             ${(expandedOriginRecords ? records : records.slice(0, 1)).map(record => renderRecord(entry, record)).join("")}
             ${records.length > 1 ? button("origins", expandedOriginRecords ? "收起收藏记录" : "查看全部收藏记录", "", "primary") : ""}
         </section>
-        ${analysis?.examples?.length ? `<section><h2>AI 例句</h2><ul class="examples">${analysis.examples.map(example =>
-            `<li><span${langAttr(entry)}>${esc(example.text)}</span><p class="meta">${esc(example.translation)}</p></li>`).join("")}</ul></section>` : ""}`;
+        ${analysis?.examples?.length ? `<section><h2>AI 例句</h2><ul class="examples">${analysis.examples.map((example, index) =>
+            `<li><span ${captureText} data-example="${index}"${langAttr(entry)}>${esc(example.text)}</span><p class="meta">${esc(example.translation)}</p></li>`).join("")}</ul></section>` : ""}`;
     detail.scrollTop = scroll;
     updateReviewControls();
 }
@@ -431,6 +477,13 @@ function openEditor(action, entry, record, organization = {}) {
             ${sourceFolders().map(folder => `<option value="${esc(folder.id)}"
                 ${folder.id === current?.id ? "selected" : ""}>${esc(folder.name)}</option>`).join("")}
             </select></label>`;
+    } else if (action === "moveEntrySource") {
+        title.textContent = "移动到其他出处";
+        const targets = [...availableSources()].filter(([key]) => key !== organization.source);
+        fields.innerHTML = `<label>目标出处<select name="target" required autofocus>
+            <option value="">请选择出处</option>
+            ${targets.map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
+            </select></label>`;
     } else if (action === "edit") {
         const options = values => values.map(value =>
             `<option value="${value}">${dictionary[value]}</option>`).join("");
@@ -490,8 +543,8 @@ function openContextMenu(x, y) {
 }
 
 function clearDropTarget() {
-    dropRow?.classList.remove("drop-target");
-    dropRow = undefined;
+    sourceDrop?.row.classList.remove(sourceDrop.style);
+    sourceDrop = undefined;
 }
 
 function setSettings(visible) {
@@ -629,6 +682,11 @@ window.captureWordReceive = (event, payload) => {
         receivedState = true;
         closeSidebarMenu();
         renderSidebar();
+        if (focusMovedSource) {
+            [...sidebar.querySelectorAll(".source-row")].find(row => row.dataset.source === focusMovedSource)
+                ?.querySelector(".nav-button")?.focus({ preventScroll: true });
+            focusMovedSource = undefined;
+        }
         renderEntries();
         window.syncVideoRows(state.entries);
     } else if (event === "playback" && playback?.token === payload.token) {
@@ -651,6 +709,7 @@ window.captureWordReceive = (event, payload) => {
             updateOnboardingButtons();
         }
     } else if (event === "notice") {
+        focusMovedSource = undefined;
         notice(payload);
         if (reviewing) {
             reviewing = undefined;
@@ -676,7 +735,8 @@ window.captureWordReceive = (event, payload) => {
         setSettings(false);
         filter = { type: "all", value: "" };
         element("search").value = "";
-        selected = payload;
+        selected = payload.id;
+        selectedOrigin = payload.origin || undefined;
         renderSidebar();
         renderEntries();
     } else if (event === "settings") {
@@ -712,6 +772,7 @@ document.addEventListener("click", event => {
     const entry = state.entries.find(entry => entry.id === id);
     if (action === "filter") {
         stopPlayback();
+        selectedOrigin = undefined;
         filter = { type, value };
         if (type === "month") openMonths.add(value);
         renderSidebar();
@@ -721,6 +782,7 @@ document.addEventListener("click", event => {
         else openMonths.add(value);
         renderSidebar();
     } else if (action === "select") {
+        if (selected !== id) selectedOrigin = undefined;
         selected = id;
         renderEntries();
         results.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
@@ -744,6 +806,8 @@ document.addEventListener("click", event => {
         openEditor("folder", undefined, undefined, { section });
     } else if (["renameFolder", "renameSource", "moveSource", "deleteFolder", "addSourceEntries"].includes(action)) {
         openEditor(action, undefined, undefined, { section, folder, source: key });
+    } else if (action === "moveEntrySource" && entry) {
+        openEditor(action, entry, undefined, { source: key });
     } else if (action === "removeMembership" && entry) {
         native("membership", { id, folder, enabled: false });
     } else if (action === "playList") {
@@ -766,7 +830,9 @@ document.addEventListener("click", event => {
         if (!selected || reviewing || !keys.length) return;
         reviewing = selected;
         for (const field of detail.querySelectorAll(".word-review input, .word-review button")) field.disabled = true;
-        native("reviewWords", { id: selected, keys, decision: action === "saveWords" ? "saved" : "skipped" });
+        const sentence = state.entries.find(item => item.id === selected);
+        native("reviewWords", { id: selected, keys, ...collectionContext(sentence),
+            decision: action === "saveWords" ? "saved" : "skipped" });
     } else if (["permission", "generate", "source", "speak"].includes(action)) {
         target.closest("details")?.removeAttribute("open");
         native(action, { id: id ?? "", origin: origin ?? "" });
@@ -794,13 +860,16 @@ function showEntryMenu(row, x, y) {
     closeSidebarMenu();
     sidebarMenuTarget = row;
     row.setAttribute("aria-expanded", "true");
-    sidebarMenu.innerHTML = `<button type="button" data-action="removeMembership"
-        data-id="${esc(row.dataset.id)}" data-folder="${esc(filter.value)}">从此文件夹移除</button>`;
+    sidebarMenu.innerHTML = filter.type === "source"
+        ? `<button type="button" data-action="moveEntrySource" data-id="${esc(row.dataset.id)}"
+            data-source="${esc(filter.value)}" ${availableSources().size < 2 ? "disabled" : ""}>移动到其他出处…</button>`
+        : `<button type="button" data-action="removeMembership"
+            data-id="${esc(row.dataset.id)}" data-folder="${esc(filter.value)}">从此文件夹移除</button>`;
     openContextMenu(x, y);
 }
 results.addEventListener("contextmenu", event => {
     const row = event.target.closest('button[data-action="select"]');
-    if (filter.type !== "folder" || !row) return;
+    if (!["folder", "source"].includes(filter.type) || !row) return;
     event.preventDefault();
     showEntryMenu(row, event.clientX, event.clientY);
 });
@@ -811,7 +880,7 @@ document.addEventListener("keydown", event => {
         return;
     }
     const row = event.target.closest?.('button[data-action="select"]');
-    if (filter.type === "folder" && row && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+    if (["folder", "source"].includes(filter.type) && row && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
         event.preventDefault();
         const anchor = row.getBoundingClientRect();
         showEntryMenu(row, anchor.left, anchor.bottom);
@@ -835,12 +904,34 @@ sidebar.addEventListener("pointerdown", event => {
     sourceDrag = { id: event.pointerId, row, x: event.clientX, y: event.clientY };
 });
 function highlightSourceDrop(x, y) {
-    const row = document.elementFromPoint(x, y)?.closest("[data-drop-folder]");
-    if (row === dropRow) return;
+    const drag = sourceDrag;
+    const row = document.elementFromPoint(x, y)?.closest(".source-row, [data-drop-folder]");
+    let drop;
+    const target = row?.dataset.source;
+    if (row && target && target !== (drag.from ?? drag.row.dataset.source)) {
+        if (drag.from) {
+            drop = { row, style: "drop-target", command: "moveEntrySource",
+                data: { id: drag.row.dataset.id, source: drag.from, target } };
+        } else {
+            const bounds = row.getBoundingClientRect();
+            const after = y >= bounds.top + bounds.height / 2;
+            drop = { row, style: after ? "drop-after" : "drop-before", command: "placeSource",
+                data: { source: drag.row.dataset.source, target, after } };
+        }
+    } else if (row && !drag.from && row.dataset.dropFolder !== undefined) {
+        drop = { row, style: "drop-target", command: "moveSource",
+            data: { folder: row.dataset.dropFolder, source: drag.row.dataset.source } };
+    }
+    if (drop?.row === sourceDrop?.row && drop?.style === sourceDrop?.style) return;
     clearDropTarget();
-    dropRow = row;
-    dropRow?.classList.add("drop-target");
+    sourceDrop = drop;
+    sourceDrop?.row.classList.add(sourceDrop.style);
 }
+results.addEventListener("pointerdown", event => {
+    const row = event.target.closest("[data-move-from]");
+    if (event.button !== 0 || !row) return;
+    sourceDrag = { id: event.pointerId, row, from: row.dataset.moveFrom, x: event.clientX, y: event.clientY };
+});
 function scrollSourceDrag(drag) {
     if (sourceDrag !== drag) return;
     const bounds = sidebar.getBoundingClientRect();
@@ -861,7 +952,7 @@ document.addEventListener("pointermove", event => {
         if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
         sidebar.setPointerCapture(event.pointerId);
         drag.active = true;
-        sidebar.classList.add("moving-source");
+        sidebar.classList.add(drag.from ? "moving-entry" : "moving-source");
         drag.row.classList.add("moving-row");
         closeSidebarMenu();
         requestAnimationFrame(() => scrollSourceDrag(drag));
@@ -873,20 +964,31 @@ document.addEventListener("pointermove", event => {
 function finishSourceDrag(event) {
     const drag = sourceDrag;
     if (!drag || drag.id !== event.pointerId) return;
+    if (drag.active && event.type === "pointerup") highlightSourceDrop(event.clientX, event.clientY);
+    const drop = event.type === "pointerup" ? sourceDrop : undefined;
     sourceDrag = undefined;
     if (!drag.active) return;
-    if (event.type === "pointerup") highlightSourceDrop(event.clientX, event.clientY);
-    const folder = event.type === "pointerup" ? dropRow?.dataset.dropFolder : undefined;
     clearDropTarget();
-    sidebar.classList.remove("moving-source");
+    sidebar.classList.remove("moving-source", "moving-entry");
+    drag.row.classList.remove("moving-row");
+    if (sidebar.hasPointerCapture(drag.id)) sidebar.releasePointerCapture(drag.id);
+    if (drop?.data.folder) closedSourceFolders.delete(drop.data.folder);
     renderSidebar();
-    if (folder === undefined) return;
-    closedSourceFolders.delete(folder);
-    native("moveSource", { folder, source: drag.row.dataset.source });
+    if (drop) native(drop.command, drop.data);
 }
 document.addEventListener("pointerup", finishSourceDrag);
 document.addEventListener("pointercancel", finishSourceDrag);
 sidebar.addEventListener("lostpointercapture", finishSourceDrag);
+sidebar.addEventListener("keydown", event => {
+    const row = event.target.closest(".source-row");
+    if (!row || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const after = event.key === "ArrowDown";
+    const target = after ? row.nextElementSibling : row.previousElementSibling;
+    if (!target?.matches(".source-row")) return;
+    event.preventDefault();
+    focusMovedSource = row.dataset.source;
+    native("placeSource", { source: row.dataset.source, target: target.dataset.source, after });
+});
 
 document.addEventListener("change", event => {
     const field = event.target;

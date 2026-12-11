@@ -164,6 +164,7 @@
         data.lines.forEach((sentence, index) => {
             const row = document.createElement("li");
             row.dataset.index = index;
+            row.dataset.study = data.id;
             row.className = "video-line";
             row.tabIndex = 0;
             row.setAttribute("aria-keyshortcuts", "Enter");
@@ -393,7 +394,7 @@
             const row = target?.closest("[data-index]");
             if (!target || !row || row.dataset.pending || target.disabled) return;
             if (target.dataset.videoAction === "open") {
-                native("videoOpenEntry", { id: target.dataset.entry });
+                native("videoOpenEntry", { id: target.dataset.entry, study: pane.id, index: Number(row.dataset.index) });
                 return;
             }
             row.querySelector(".video-line-error")?.remove();

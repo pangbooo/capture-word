@@ -393,10 +393,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
 
     @objc private func openBook() { showBook() }
 
-    private func showBook(entry: String? = nil, settings: Bool = false) {
+    private func showBook(entry: String? = nil, settings: Bool = false, origin: UUID? = nil) {
         sendState()
         if !needsOnboarding {
-            if let entry { wordbookView.send("select", entry) }
+            if let entry { wordbookView.send("select", ["id": entry, "origin": origin?.uuidString ?? ""]) }
             if settings { wordbookView.send("settings", true) }
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -624,11 +624,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
         guard now - lastCapture > 0.65 else { return }
         lastCapture = now
         dismissPopup()
+        let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if sourcePID == ProcessInfo.processInfo.processIdentifier, wordbookWindow.isKeyWindow {
+            wordbookView.web.callAsyncJavaScript("return window.captureWordSelection()", arguments: [:],
+                                                  in: nil, in: .page) { [weak self] result in
+                guard let self, self.wordbookWindow.isKeyWindow else { return }
+                if case .success(let value) = result, let payload = value as? [String: Any],
+                   let selection = self.selectionInBook(payload) {
+                    self.saveSelection(selection, startedAt: now, sourcePID: sourcePID)
+                } else {
+                    self.showPopup("未读到选中文本", status: "请在对白、词条原文、AI 分段或例句里选中文字。")
+                }
+            }
+            return
+        }
         guard AXIsProcessTrusted() else {
             showPopup("需要辅助功能权限", status: "开启权限后即可读取选区。", permission: .accessibility)
             return
         }
-        let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         reader.read { [weak self] selection in
             guard let self else { return }
             guard let selection else {
@@ -637,6 +650,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             }
             self.saveSelection(selection, startedAt: now, sourcePID: sourcePID)
         }
+    }
+
+    private func selectionInBook(_ payload: [String: Any]) -> Selection? {
+        guard let raw = payload["text"] as? String, let id = (payload["id"] as? String).flatMap(UUID.init(uuidString:)) else { return nil }
+        let text = normalizedCapture(raw)
+        guard !text.isEmpty else { return nil }
+        if let line = payload["line"] as? Int {
+            guard let study = book.data.videoStudies?.first(where: { $0.id == id }),
+                  let record = study.origin(at: line), let sentence = record.sentence,
+                  normalizedCapture(sentence).contains(text) else { return nil }
+            return Selection(text: text, origin: record.derived(from: sentence), bounds: nil)
+        }
+        let originID = (payload["origin"] as? String).flatMap(UUID.init(uuidString:))
+        guard let entry = book.data.entries.first(where: { $0.id == id }),
+              let origin = entry.originForSelection(text, originID: originID,
+                                                    part: payload["part"] as? Int, example: payload["example"] as? Int) else { return nil }
+        return Selection(text: text, origin: origin, bounds: nil)
     }
 
     private func captureSubtitle() {
@@ -1069,11 +1099,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
                         book.videoStudies?[index].episode = episode
                     }
                 }
-                guard let line else { return nil }
+                guard let line, let origin = study.origin(at: line, episode: episode) else { return nil }
                 let item = study.transcript.lines[line]
-                let origin = CaptureOrigin(title: study.transcript.title, url: study.url, sentence: item.text,
-                                           video: VideoOrigin(episode: episode, seconds: item.seconds, speaker: item.speaker,
-                                                              studyID: study.id, lineIndex: line))
                 return book.capture(item.text, origin: origin, input: study.transcript.input)
             }
             if action == "videoIgnore" { response["ignored"] = true }
@@ -1130,7 +1157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             if let study = book.data.videoStudies?.first(where: { $0.id == id }),
                let url = VideoImporter.webURL(study.url.absoluteString) { NSWorkspace.shared.open(url) }
         case "videoSource", "videoSave", "videoIgnore": updateVideo(payload, action: command)
-        case "videoOpenEntry": if let id, book.data.entries.contains(where: { $0.id == id }) { showBook(entry: id.uuidString) }
+        case "videoOpenEntry":
+            guard let id, let entry = book.data.entries.first(where: { $0.id == id }),
+                  let studyID = (payload["study"] as? String).flatMap(UUID.init(uuidString:)),
+                  let line = payload["index"] as? Int,
+                  let origin = entry.origins.first(where: { $0.video?.studyID == studyID && $0.video?.lineIndex == line }) else { return }
+            showBook(entry: id.uuidString, origin: origin.id)
         case "videoSpeak":
             guard !needsOnboarding, wordbookWindow.isKeyWindow,
                   let study = book.data.videoStudies?.first(where: { $0.id == id }),
@@ -1168,10 +1200,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
             guard let id, let keys = payload["keys"] as? [String], !keys.isEmpty,
                   let decision = WordReviewDecision(rawValue: payload["decision"] as? String ?? "") else { return }
             do {
-                try book.change { try $0.reviewWords(in: id, keys: Set(keys), decision: decision) }
+                try book.change {
+                    try $0.reviewWords(in: id, keys: Set(keys), decision: decision,
+                                       originID: originID, sourceKey: payload["source"] as? String)
+                }
                 sendState()
                 wordbookView.send("saved", command)
-            } catch { notify("无法保存生词处理结果，请重试。") }
+            } catch let error as OrganizationError { notify(error.message) }
+            catch { notify("无法保存生词处理结果，请重试。") }
         case "speak":
             guard let entry = book.data.entries.first(where: { $0.id == id }) else { return }
             stopPlayback()
@@ -1214,15 +1250,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
                   ["https", "http"].contains(source.scheme?.lowercased() ?? "") else { return }
             NSWorkspace.shared.open(source)
         case "settings": saveSettings(payload)
-        case "folder", "renameFolder", "renameSource", "moveSource", "deleteFolder", "addSourceEntries":
-            updateOrganization(command, payload, folderID: folderID)
+        case "folder", "renameFolder", "renameSource", "moveSource", "placeSource", "moveEntrySource", "deleteFolder", "addSourceEntries":
+            updateOrganization(command, payload, id: id, folderID: folderID)
         case "edit", "context", "remove", "removeOrigin", "membership":
             updateBook(command, payload, id: id, originID: originID, folderID: folderID)
         default: break
         }
     }
 
-    private func updateOrganization(_ command: String, _ payload: [String: Any], folderID: UUID?) {
+    private func updateOrganization(_ command: String, _ payload: [String: Any], id: UUID?, folderID: UUID?) {
         do {
             try book.change { data in
                 let name = payload["name"] as? String ?? ""
@@ -1242,6 +1278,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSp
                 case "moveSource":
                     guard folderID != nil || payload["folder"] as? String == "" else { return }
                     try data.moveSource(source, to: folderID)
+                case "placeSource":
+                    guard let target = payload["target"] as? String, let after = payload["after"] as? Bool else { return }
+                    try data.placeSource(source, relativeTo: target, after: after)
+                case "moveEntrySource":
+                    guard let id, let target = payload["target"] as? String else { return }
+                    try data.moveEntry(id, from: source, to: target)
                 case "addSourceEntries":
                     guard let folderID else { return }
                     try data.addSourceEntries(source, to: folderID)

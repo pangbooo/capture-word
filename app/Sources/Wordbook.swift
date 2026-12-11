@@ -92,6 +92,14 @@ struct VideoStudy: Codable, Identifiable {
         if let historyTitle { return historyTitle }
         return episode.displayTitle(fallback: transcript.title)
     }
+
+    func origin(at index: Int, episode: VideoEpisode? = nil) -> CaptureOrigin? {
+        guard transcript.lines.indices.contains(index) else { return nil }
+        let line = transcript.lines[index]
+        return CaptureOrigin(title: transcript.title, url: url, sentence: line.text,
+                             video: VideoOrigin(episode: episode ?? self.episode, seconds: line.seconds,
+                                                speaker: line.speaker, studyID: id, lineIndex: index))
+    }
 }
 
 extension VideoEpisode {
@@ -106,6 +114,11 @@ extension VideoEpisode {
     }
 }
 
+struct SourceAttribution: Codable, Equatable {
+    let key: String
+    let name: String
+}
+
 struct CaptureOrigin: Codable, Identifiable, Equatable {
     var id = UUID()
     var date = Date()
@@ -114,6 +127,8 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
     var url: URL?
     var sentence: String?
     var video: VideoOrigin?
+    var assignedSource: SourceAttribution?
+    var isAIExample: Bool?
 
     private var website: String? {
         guard let host = url?.host?.lowercased(), !host.isEmpty else { return nil }
@@ -121,6 +136,7 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
     }
 
     var sourceKey: String {
+        if let assignedSource { return assignedSource.key }
         if let video { return video.episode.key }
         if let website { return "web:\(website)" }
         if let app, !app.isEmpty { return "app:\(app)" }
@@ -128,10 +144,24 @@ struct CaptureOrigin: Codable, Identifiable, Equatable {
     }
 
     var sourceName: String {
+        if let assignedSource { return assignedSource.name }
         if let video { return video.episode.name }
         if let website { return website }
         if let app, !app.isEmpty { return app }
         return "未记录出处"
+    }
+
+    func derived(from sentence: String) -> CaptureOrigin {
+        var origin = self
+        origin.id = UUID()
+        origin.date = Date()
+        origin.sentence = sentence
+        origin.video?.studyID = nil
+        origin.video?.lineIndex = nil
+        if origin.sourceKey == "app:CaptureWord" {
+            origin.assignedSource = SourceAttribution(key: "unknown", name: "未记录出处")
+        }
+        return origin
     }
 }
 
@@ -176,6 +206,39 @@ struct WordEntry: Codable, Identifiable, Equatable {
 
     var actualLanguage: InputLanguage { input == .automatic ? detected : input }
     var latest: CaptureOrigin? { origins.max { $0.date < $1.date } }
+
+    func originForCollection(id: UUID? = nil, source: String? = nil) -> CaptureOrigin? {
+        let recorded = origins.filter { $0.sourceKey != "unknown" && $0.sourceKey != "app:CaptureWord" }
+            .max { $0.date < $1.date }
+        if id != nil || source != nil {
+            guard let requested = origins.filter({ (id == nil || $0.id == id) && (source == nil || $0.sourceKey == source) })
+                .max(by: { $0.date < $1.date }) else { return nil }
+            return requested.sourceKey == "app:CaptureWord" ? recorded ?? requested : requested
+        }
+        return recorded ?? latest
+    }
+
+    func originForSelection(_ selected: String, originID: UUID?, part: Int?, example: Int?) -> CaptureOrigin? {
+        guard !selected.isEmpty, var origin = originForCollection(id: originID) else { return nil }
+        let sentence: String
+        if let example {
+            guard let examples = analysis?.examples, examples.indices.contains(example) else { return nil }
+            sentence = examples[example].text
+            origin.isAIExample = true
+        } else if let part {
+            guard let breakdown = analysis?.breakdown, breakdown.indices.contains(part),
+                  normalizedCapture(breakdown[part].text).contains(selected) else { return nil }
+            sentence = normalizedCapture(text).contains(selected) ? text : breakdown[part].text
+            origin.isAIExample = nil
+        } else if let context = origin.sentence, normalizedCapture(context).contains(selected) {
+            sentence = context
+        } else {
+            sentence = text
+            origin.isAIExample = nil
+        }
+        guard normalizedCapture(sentence).contains(selected) else { return nil }
+        return origin.derived(from: sentence)
+    }
 
     var currentContext: AnalysisContext {
         AnalysisContext(text: text, source: actualLanguage, output: output, sentence: latest?.sentence)
@@ -314,6 +377,7 @@ struct WordbookData: Codable {
     var apiKeyRemovalPending: Bool?
     var sourceFolders: [SourceFolder]?
     var sourceNames: [String: String]?
+    var sourceOrder: [String]?
     var videoStudies: [VideoStudy]?
 
     mutating func recordVideoStudy(_ study: VideoStudy, replacing previous: VideoStudy?) {
@@ -370,7 +434,8 @@ struct WordbookData: Codable {
         if let index = entries.firstIndex(where: { $0.matches(text: text, language: language) }) {
             if let existing = entries[index].origins.firstIndex(where: {
                 guard let old = $0.video, let new = origin.video else { return false }
-                return $0.url == origin.url && old.seconds == new.seconds && old.episode == new.episode &&
+                return $0.url == origin.url && $0.sourceKey == origin.sourceKey &&
+                    $0.sentence == origin.sentence && old.seconds == new.seconds && old.episode == new.episode &&
                     (old.studyID == nil || (old.studyID == new.studyID && old.lineIndex == new.lineIndex))
             }) {
                 if entries[index].origins[existing].video?.studyID == nil {
@@ -390,11 +455,18 @@ struct WordbookData: Codable {
     mutating func renameVideo(at url: URL, from old: VideoEpisode, to new: VideoEpisode) {
         for index in entries.indices {
             for record in entries[index].origins.indices where
-                entries[index].origins[record].url == url && entries[index].origins[record].sourceKey == old.key {
+                entries[index].origins[record].url == url && entries[index].origins[record].video?.episode == old {
                 entries[index].origins[record].video?.episode = new
             }
         }
         guard old.key != new.key else { return }
+        if !entries.contains(where: { $0.origins.contains { $0.video?.episode == old } }) {
+            for index in entries.indices {
+                for record in entries[index].origins.indices where entries[index].origins[record].assignedSource?.key == old.key {
+                    entries[index].origins[record].assignedSource = SourceAttribution(key: new.key, name: new.name)
+                }
+            }
+        }
         let oldStillUsed = entries.contains { $0.origins.contains { $0.sourceKey == old.key } }
         let newHasFolder = sourceFolders?.contains { $0.sources.contains(new.key) } == true
         if let folders = sourceFolders {
@@ -407,15 +479,21 @@ struct WordbookData: Codable {
                 return folder
             }
         }
-        if !oldStillUsed { sourceNames?.removeValue(forKey: old.key) }
+        if !oldStillUsed {
+            sourceNames?.removeValue(forKey: old.key)
+            if sourceOrder?.contains(new.key) == true { sourceOrder?.removeAll { $0 == old.key } }
+            else { sourceOrder = sourceOrder?.map { $0 == old.key ? new.key : $0 } }
+        }
     }
 
-    mutating func reviewWords(in id: UUID, keys: Set<String>, decision: WordReviewDecision) throws {
-        guard let index = entries.firstIndex(where: { $0.id == id }),
-              let source = entries[index].latest else {
+    mutating func reviewWords(in id: UUID, keys: Set<String>, decision: WordReviewDecision,
+                              originID: UUID? = nil, sourceKey: String? = nil) throws {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else {
             throw OrganizationError(message: "这条句子已不存在。")
         }
         let sentence = entries[index]
+        let source = sentence.originForCollection(id: originID, source: sourceKey)
+        guard let source else { throw OrganizationError(message: "这条句子的收藏出处已变更，请重新选择。") }
         let rows = sentence.reviewRows(existing: Set(entries.map(\.reviewKey)))
             .filter { keys.contains($0.key) && $0.decision == nil }
         guard !rows.isEmpty else { return }
@@ -423,12 +501,7 @@ struct WordbookData: Codable {
         for row in rows {
             decisions[row.key] = decision
             guard decision == .saved else { continue }
-            var origin = source
-            origin.id = UUID()
-            origin.date = Date()
-            origin.sentence = sentence.text
-            origin.video?.studyID = nil
-            origin.video?.lineIndex = nil
+            let origin = source.derived(from: sentence.text)
             var word = WordEntry(text: row.text, detected: sentence.actualLanguage, input: sentence.input,
                                  output: sentence.output, origins: [origin])
             word.analysis = Analysis(kind: row.kind, meaning: row.explanation, reading: nil,
@@ -500,6 +573,43 @@ struct WordbookData: Codable {
             else { items[index].sources.remove(key) }
         }
         sourceFolders = items
+    }
+
+    mutating func placeSource(_ key: String, relativeTo target: String, after: Bool) throws {
+        guard key != target else { return }
+        try checkSource(target)
+        try moveSource(key, to: sourceFolders?.first { $0.sources.contains(target) }?.id)
+        var names: [String: String] = [:]
+        for origin in entries.lazy.flatMap(\.origins) {
+            names[origin.sourceKey] = sourceNames?[origin.sourceKey] ?? origin.sourceName
+        }
+        var seen = Set<String>()
+        var order = (sourceOrder ?? []).filter { names[$0] != nil && seen.insert($0).inserted }
+        let locale = Locale(identifier: "zh-CN")
+        order += names.filter { !seen.contains($0.key) }.sorted { lhs, rhs in
+            let comparison = lhs.value.compare(rhs.value, locale: locale)
+            return comparison == .orderedSame ? lhs.key < rhs.key : comparison == .orderedAscending
+        }.map(\.key)
+        order.removeAll { $0 == key }
+        if let index = order.firstIndex(of: target) {
+            order.insert(key, at: index + (after ? 1 : 0))
+            sourceOrder = order
+        }
+    }
+
+    mutating func moveEntry(_ id: UUID, from source: String, to target: String) throws {
+        guard source != target else { return }
+        guard let index = entries.firstIndex(where: { $0.id == id }),
+              entries[index].origins.contains(where: { $0.sourceKey == source }) else {
+            throw OrganizationError(message: "这条词条或原出处已变更。")
+        }
+        guard let destination = entries.lazy.flatMap(\.origins).first(where: { $0.sourceKey == target }) else {
+            throw OrganizationError(message: "目标出处已不存在。")
+        }
+        let assignment = SourceAttribution(key: target, name: destination.sourceName)
+        for record in entries[index].origins.indices where entries[index].origins[record].sourceKey == source {
+            entries[index].origins[record].assignedSource = assignment
+        }
     }
 
     mutating func addSourceEntries(_ key: String, to folder: UUID) throws {
